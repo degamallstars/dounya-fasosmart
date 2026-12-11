@@ -86,7 +86,7 @@ const BASES = {
 };
 const state = {
   base: LS.get('base', 'satellite'),
-  on: Object.assign({ globe: true, buildings: true, labels: true, daynight: true }, LS.get('on', {})),
+  on: Object.assign({ globe: true, buildings: true, labels: true, daynight: true, wind: true, readout: true }, LS.get('on', {})),
   wxVar: LS.get('wxVar', 'temp'), soilVar: LS.get('soilVar', 'wrb'), ttKey: LS.get('tomtom', ''),
   satDate: yesterday(), spaceOp: LS.get('spaceOp', 85)
 };
@@ -168,15 +168,17 @@ function applyTerrain() { if (state.on.terrain) map.setTerrain({ source: 'dem', 
 def('globe', 'viewToggles', 'Globe view', 'See the Earth as a sphere when zoomed out', () => map.setProjection({ type: 'globe' }), () => map.setProjection({ type: 'mercator' }));
 def('buildings', 'viewToggles', '3D buildings', 'Real building heights from OpenStreetMap, zoom in to a town', applyBase, applyBase);
 def('labels', 'viewToggles', 'Roads & place names', 'Shown over the satellite view', applyBase, applyBase);
+def('readout', 'viewToggles', 'Live readout', 'Temperature, wind and height under your cursor (on a phone, at the centre crosshair)', () => readout.on(), () => readout.off());
 def('terrain', 'terrainToggles', '3D terrain', 'Mountains and valleys at true scale up close, gently raised from afar',
   () => { applyTerrain(); if (map.getPitch() < 25) map.easeTo({ pitch: 60, duration: 1200 }); }, () => map.setTerrain(null));
 def('contours', 'terrainToggles', 'Contour lines', 'Elevation lines with labels, zoom 8 and closer', () => { setVis('contour-lines', 1); setVis('contour-labels', 1); }, () => { setVis('contour-lines', 0); setVis('contour-labels', 0); });
 def('hillshade', 'terrainToggles', 'Relief shading', 'Shadows that reveal slopes and ridges', () => setVis('hillshade', 1), () => setVis('hillshade', 0));
 def('relief', 'terrainToggles', 'Elevation colours', 'Green lowlands through brown hills to white peaks', () => setVis('elev-color', 1), () => setVis('elev-color', 0));
 def('rivers', 'terrainToggles', 'Rivers & streams', 'Where water flows, highlighted on any map', () => { if (!HAS_VECTOR) toast('River lines need the street map data, which did not load.'); setVis('rivers', 1); }, () => setVis('rivers', 0));
-def('wxmap', 'liveToggles', 'Weather map', 'Live values across the area you are viewing',
-  () => wxGrid.start(), () => wxGrid.stop(),
-  `<label class="row-field sub-field" for="wxVar">Show <select id="wxVar"><option value="temp">Temperature</option><option value="hum">Humidity</option><option value="cloud">Cloud cover</option><option value="wind">Wind</option><option value="gust">Wind gusts</option><option value="rain">Rain now</option></select></label>`);
+def('wind', 'liveToggles', 'Animated wind', 'Moving streaks show where the wind blows and how hard', () => wind.on(), () => wind.off());
+def('wxmap', 'liveToggles', 'Weather map', 'Temperature, rain, clouds and more across the area, now or up to 10 days ahead',
+  () => wxField.on(), () => wxField.off(),
+  `<label class="row-field sub-field" for="wxVar">Show <select id="wxVar"><option value="temp">Temperature</option><option value="hum">Humidity</option><option value="cloud">Cloud cover</option><option value="wind">Wind</option><option value="gust">Wind gusts</option><option value="rain">Rain (per 3 h)</option></select></label>`);
 def('radar', 'liveToggles', 'Rain radar', 'Rain and storms over the last 2 hours, animated', () => radar.start(), () => radar.stop());
 def('geo', 'liveToggles', 'Live satellite clouds', 'Updated every 10 min over the Americas and Asia-Pacific', () => ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(i => setVis(i, 1)), () => ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(i => setVis(i, 0)));
 def('daynight', 'liveToggles', 'Day & night', 'Where the sun is up right now, with twilight', () => { dayNight.update(); setVis('night', 1); }, () => setVis('night', 0));
@@ -241,74 +243,337 @@ const dayNight = {
   }
 };
 
-/* ---------- weather grid ---------- */
+/* ---------- weather data on a shared lattice (weather map, wind, time bar, readout) ---------- */
 const WXV = {
   temp: { name: 'Temperature', key: 'temperature_2m', stops: [[-30,'#6a3fd1'],[-15,'#3b4fd8'],[0,'#4fc1c6'],[10,'#8fd16a'],[20,'#f7e463'],[28,'#f59a3b'],[35,'#e8452c'],[45,'#a01245']], fmt: v => U.t(v) },
   hum: { name: 'Humidity', key: 'relative_humidity_2m', stops: [[0,'#c8a060'],[30,'#f1e3a0'],[60,'#7fd0c0'],[80,'#3a8fd8'],[100,'#1d3fa0']], fmt: v => Math.round(v) + '%' },
-  cloud: { name: 'Cloud cover', key: 'cloud_cover', stops: [[0,'#2a3b52'],[50,'#9fb0c2'],[100,'#ffffff']], fmt: v => Math.round(v) + '%', alpha: v => 0.1 + 0.6 * v / 100 },
+  cloud: { name: 'Clouds', key: 'cloud_cover', stops: [[0,'#2a3b52'],[50,'#9fb0c2'],[100,'#ffffff']], fmt: v => Math.round(v) + '%', alpha: v => 0.1 + 0.6 * v / 100 },
   wind: { name: 'Wind', key: 'wind_speed_10m', stops: [[0,'#e6f4ff'],[10,'#9ed0ff'],[25,'#4fc1c6'],[40,'#f7e463'],[60,'#f59a3b'],[90,'#e8452c']], fmt: v => U.w(v), arrow: true },
-  gust: { name: 'Wind gusts', key: 'wind_gusts_10m', stops: [[0,'#e6f4ff'],[20,'#9ed0ff'],[40,'#4fc1c6'],[60,'#f7e463'],[80,'#f59a3b'],[110,'#e8452c']], fmt: v => U.w(v), arrow: true },
-  rain: { name: 'Rain now', key: 'precipitation', stops: [[0,'#ffffff'],[0.2,'#9ed0ff'],[1,'#3d8bff'],[4,'#1d3fa0'],[10,'#a01245']], fmt: v => U.p(v), alpha: v => v < 0.05 ? 0 : 0.7 }
+  gust: { name: 'Gusts', key: 'wind_gusts_10m', stops: [[0,'#e6f4ff'],[20,'#9ed0ff'],[40,'#4fc1c6'],[60,'#f7e463'],[80,'#f59a3b'],[110,'#e8452c']], fmt: v => U.w(v), arrow: true },
+  rain: { name: 'Rain (3 h)', key: 'precipitation', stops: [[0,'#ffffff'],[0.2,'#9ed0ff'],[1,'#3d8bff'],[4,'#1d3fa0'],[10,'#a01245']], fmt: v => U.p(v), alpha: v => v < 0.05 ? 0 : 0.7 }
 };
+const WX_VARS = ['temperature_2m', 'relative_humidity_2m', 'cloud_cover', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'precipitation', 'weather_code', 'is_day'];
+const STEP3 = 3 * 3600000;
+const NICE = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 7.5, 10, 15];
 const mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * RAD / 2));
 const invMercY = y => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / RAD;
-const wxGrid = {
-  markers: [], data: null, key: '', seq: 0, timer: null,
-  start() { map.on('moveend', wxGrid.onMove); wxGrid.refresh(true); clearInterval(wxGrid.timer); wxGrid.timer = setInterval(() => wxGrid.refresh(true), 15 * 60000); },
-  stop() { map.off('moveend', wxGrid.onMove); clearInterval(wxGrid.timer); wxGrid.clear(); setVis('wxfield', 0); $('#legend').hidden = true; wxGrid.key = ''; },
-  onMove: debounce(() => wxGrid.refresh(false), 700),
-  clear() { wxGrid.markers.forEach(m => m.remove()); wxGrid.markers = []; },
-  async refresh(force) {
-    let w, e, s, n;
-    if (map.getZoom() < 2.6) { w = -180; e = 180; s = -65; n = 75; }
-    else { const b = map.getBounds(); w = Math.max(-180, b.getWest()); e = Math.min(180, b.getEast()); s = Math.max(-80, b.getSouth()); n = Math.min(82, b.getNorth()); if (e - w < 0.02 || n - s < 0.02) return; }
-    const z = map.getZoom(), m = isMobile();
-    const [cols, rows] = z >= 12 ? [3, 3] : z >= 9 ? (m ? [3, 4] : [5, 4]) : (m ? [5, 6] : [8, 6]);
-    const key = [w, e, s, n].map(v => v.toFixed(2)).join() + cols;
-    if (!force && key === wxGrid.key) { wxGrid.draw(); return; }
-    wxGrid.key = key;
-    const ys = mercY(s), yn = mercY(n), lats = [], lons = [], pts = [];
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const lat = invMercY(yn + (ys - yn) * (r + 0.5) / rows), lon = w + (e - w) * (c + 0.5) / cols;
-      lats.push(lat.toFixed(3)); lons.push(lon.toFixed(3)); pts.push([lon, lat]);
-    }
-    const my = ++wxGrid.seq; setStatus('Loading live weather…');
-    try {
-      let d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,weather_code,is_day&timezone=GMT`);
-      if (my !== wxGrid.seq || !state.on.wxmap) return;
-      if (!Array.isArray(d)) d = [d];
-      wxGrid.data = { w, e, s, n, cols, rows, pts, cur: d.map(x => x.current) };
-      wxGrid.draw(); setStatus('');
-    } catch (err) { setStatus('Live weather unavailable, retrying soon'); }
+const wrapLon = l => ((l + 540) % 360 + 360) % 360 - 180;
+const wxData = {
+  cache: new Map(), pending: new Set(), L: null, times: [], sel: 0, memo: {}, running: false, timer: null,
+  needed: () => !!(state.on.wxmap || state.on.wind || state.on.readout),
+  start() {
+    if (!wxData.running) { wxData.running = true; map.on('moveend', wxData.onMove); clearInterval(wxData.timer); wxData.timer = setInterval(() => { wxData.expire(); wxData.refresh(); }, 15 * 60000); }
+    wxData.refresh();
   },
+  stopIfIdle() { if (wxData.needed() || !wxData.running) return; wxData.running = false; map.off('moveend', wxData.onMove); clearInterval(wxData.timer); },
+  onMove: debounce(() => wxData.refresh(), 500),
+  expire() { const now = Date.now(); for (const [k, v] of wxData.cache) if (now - v.at > 60 * 60000) wxData.cache.delete(k); },
+  key: (step, iy, ix) => `${step}|${iy}|${ix}`,
+  lattice() {
+    const z = map.getZoom(); let w, e, s, n, global = z < 2.6;
+    if (!global) {
+      const b = map.getBounds(); w = b.getWest(); e = b.getEast(); s = Math.max(-80, b.getSouth()); n = Math.min(84, b.getNorth());
+      if (e - w >= 300) global = true; else { w = Math.max(-180, w); e = Math.min(180, e); }
+    }
+    if (global) { w = -180; e = 180; s = -60; n = 75; }
+    let step = global ? 15 : (NICE.find(x => (e - w) / x <= (isMobile() ? 7 : 10)) || 15);
+    for (;;) {
+      const ix0 = global ? -Math.round(180 / step) : Math.floor(w / step), ix1 = global ? ix0 + Math.round(360 / step) - 1 : Math.ceil(e / step);
+      const iy0 = Math.max(Math.floor(s / step), Math.ceil(-80 / step)), iy1 = Math.min(Math.ceil(n / step), Math.floor(84 / step));
+      const nx = ix1 - ix0 + 1, ny = iy1 - iy0 + 1;
+      if (nx * ny <= 260 || step >= 15) return { step, ix0, ix1, iy0, iy1, nx, ny, global };
+      step = NICE[NICE.indexOf(step) + 1];
+    }
+  },
+  async refresh() {
+    if (!wxData.needed()) return;
+    const L = wxData.L = wxData.lattice(), need = [];
+    for (let iy = L.iy0; iy <= L.iy1; iy++) for (let ix = L.ix0; ix <= L.ix1; ix++) {
+      const k = wxData.key(L.step, iy, ix);
+      if (!wxData.cache.has(k) && !wxData.pending.has(k)) need.push([k, +(iy * L.step).toFixed(4), +wrapLon(ix * L.step).toFixed(4)]);
+    }
+    wxData.emit();
+    if (!need.length) return;
+    setStatus('Loading weather…');
+    for (let i = 0; i < need.length; i += 100) {
+      const batch = need.slice(i, i + 100); batch.forEach(b => wxData.pending.add(b[0]));
+      try {
+        let d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${batch.map(b => b[1])}&longitude=${batch.map(b => b[2])}&hourly=${WX_VARS}&forecast_days=10&temporal_resolution=hourly_3&timezone=GMT`, { timeout: 30000 });
+        if (!Array.isArray(d)) d = [d];
+        const now = Date.now();
+        d.forEach((x, j) => {
+          const h = x && x.hourly; if (!h || !batch[j]) return;
+          const t0 = Date.parse(h.time[0] + 'Z'), vals = {}; WX_VARS.forEach(k => { vals[k] = h[k]; });
+          wxData.cache.set(batch[j][0], { t0, vals, at: now });
+          if (!wxData.times.length || t0 > wxData.times[0]) {
+            wxData.times = h.time.map(t => Date.parse(t + 'Z'));
+            const nowSlot = wxData.nowIdx();
+            if (!wxData.sel || wxData.sel < wxData.times[nowSlot]) wxData.sel = wxData.times[nowSlot];
+          }
+        });
+        setStatus('');
+      } catch (err) { setStatus('Weather unavailable right now, retrying soon'); }
+      finally { batch.forEach(b => wxData.pending.delete(b[0])); }
+      wxData.emit();
+    }
+  },
+  nowIdx() { const T = wxData.times; if (!T.length) return 0; return Math.max(0, Math.min(T.length - 1, Math.floor((Date.now() - T[0]) / STEP3))); },
+  idx() { return wxData.times.length ? Math.round((wxData.sel - wxData.times[0]) / STEP3) : 0; },
+  point(step, iy, ix, k) {
+    const c = wxData.cache.get(wxData.key(step, iy, ix)); if (!c) return null;
+    const i = Math.round((wxData.sel - c.t0) / STEP3), a = c.vals[k];
+    return a && i >= 0 && i < a.length ? a[i] : null;
+  },
+  grid(k) {
+    if (wxData.memo[k]) return wxData.memo[k];
+    const L = wxData.L; if (!L || !wxData.times.length) return null;
+    const A = new Float32Array(L.nx * L.ny); let any = false;
+    for (let y = 0; y < L.ny; y++) for (let x = 0; x < L.nx; x++) {
+      const iy = L.iy0 + y, ix = L.ix0 + x; let v;
+      if (k === 'u' || k === 'v') {
+        const sp = wxData.point(L.step, iy, ix, 'wind_speed_10m'), dr = wxData.point(L.step, iy, ix, 'wind_direction_10m');
+        v = sp == null || dr == null ? NaN : (k === 'u' ? -sp * Math.sin(dr * RAD) : -sp * Math.cos(dr * RAD));
+      } else { const p = wxData.point(L.step, iy, ix, k); v = p == null ? NaN : p; }
+      A[y * L.nx + x] = v; if (!isNaN(v)) any = true;
+    }
+    return (wxData.memo[k] = any ? { L, A } : null);
+  },
+  interp(k, lng, lat) {
+    const G = wxData.grid(k); if (!G) return null; const { L, A } = G;
+    let fx = wrapLon(lng) / L.step - L.ix0; if (L.global) fx = ((fx % L.nx) + L.nx) % L.nx;
+    const fy = lat / L.step - L.iy0, x0 = Math.floor(fx), y0 = Math.floor(fy);
+    if (y0 < 0 || y0 >= L.ny - 1 || (!L.global && (x0 < 0 || x0 >= L.nx - 1))) return null;
+    const x1 = L.global ? (x0 + 1) % L.nx : x0 + 1, tx = fx - x0, ty = fy - y0;
+    const a = A[y0 * L.nx + x0], b = A[y0 * L.nx + x1], c = A[(y0 + 1) * L.nx + x0], d = A[(y0 + 1) * L.nx + x1];
+    if (isNaN(a) || isNaN(b) || isNaN(c) || isNaN(d)) return null;
+    return a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + d * tx * ty;
+  },
+  emit() { wxData.memo = {}; wxField.draw(); wind.fieldChanged(); timeBar.render(); readout.again(); }
+};
+
+/* weather map: coloured field + value markers */
+const wxField = {
+  mk: new Map(),
+  on() { wxData.start(); wxField.draw(); },
+  off() { wxField.clear(); setVis('wxfield', 0); $('#legend').hidden = true; timeBar.render(); wxData.stopIfIdle(); },
+  clear() { wxField.mk.forEach(m => m.remove()); wxField.mk.clear(); },
   draw() {
-    const D = wxGrid.data; if (!D || !state.on.wxmap) return;
-    const v = WXV[state.wxVar], vals = D.cur.map(c => c ? c[v.key] : null);
-    const W = 160, H = 120, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H);
-    const at = (r, c) => { const x = vals[Math.max(0, Math.min(D.rows - 1, r)) * D.cols + Math.max(0, Math.min(D.cols - 1, c))]; return x == null ? 0 : x; };
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const fx = x / (W - 1) * D.cols - 0.5, fy = y / (H - 1) * D.rows - 0.5, c0 = Math.floor(fx), r0 = Math.floor(fy), tx = fx - c0, ty = fy - r0;
-      const val = at(r0, c0) * (1 - tx) * (1 - ty) + at(r0, c0 + 1) * tx * (1 - ty) + at(r0 + 1, c0) * (1 - tx) * ty + at(r0 + 1, c0 + 1) * tx * ty;
-      const col = ramp(v.stops, val), i = (y * W + x) * 4;
-      img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = Math.round(255 * (v.alpha ? v.alpha(val) : 0.45));
+    if (!state.on.wxmap || !map.getSource('wxfield')) return;
+    const L = wxData.L, v = WXV[state.wxVar]; if (!L || !wxData.grid(v.key)) return;
+    const w = L.global ? -180 : L.ix0 * L.step, e = L.global ? 180 : L.ix1 * L.step, s = L.iy0 * L.step, n = L.iy1 * L.step;
+    const W = L.global ? 240 : 180, H = L.global ? 110 : 130, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), ys = mercY(Math.max(-84, s)), yn = mercY(Math.min(84, n));
+    for (let y = 0; y < H; y++) {
+      const lat = invMercY(yn + (ys - yn) * y / (H - 1));
+      for (let x = 0; x < W; x++) {
+        const val = wxData.interp(v.key, w + (e - w) * x / (W - 1), lat), i = (y * W + x) * 4;
+        if (val == null) { img.data[i + 3] = 0; continue; }
+        const col = ramp(v.stops, val);
+        img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = Math.round(255 * (v.alpha ? v.alpha(val) : 0.42));
+      }
     }
     ctx.putImageData(img, 0, 0);
-    const src = map.getSource('wxfield');
-    if (src) { src.updateImage({ url: cv.toDataURL(), coordinates: [[D.w, D.n], [D.e, D.n], [D.e, D.s], [D.w, D.s]] }); setVis('wxfield', 1); }
-    wxGrid.clear();
-    D.pts.forEach((p, i) => {
-      const c = D.cur[i]; if (!c) return; const val = c[v.key]; if (val == null || (state.wxVar === 'rain' && val < 0.05)) return;
-      const col = ramp(v.stops, val), lum = (col[0] * 0.299 + col[1] * 0.587 + col[2] * 0.114) / 255;
-      const el = document.createElement('div'); el.className = 'tmark';
+    map.getSource('wxfield').updateImage({ url: cv.toDataURL(), coordinates: [[w, Math.min(84, n)], [e, Math.min(84, n)], [e, Math.max(-84, s)], [w, Math.max(-84, s)]] });
+    setVis('wxfield', 1);
+    const stride = Math.max(1, Math.ceil(Math.sqrt(L.nx * L.ny / (isMobile() ? 18 : 36)))), keep = new Set();
+    for (let iy = L.iy0; iy <= L.iy1; iy++) for (let ix = L.ix0; ix <= L.ix1; ix++) {
+      if (((iy % stride) + stride) % stride || ((ix % stride) + stride) % stride) continue;
+      const val = wxData.point(L.step, iy, ix, v.key); if (val == null || (state.wxVar === 'rain' && val < 0.05)) continue;
+      const k = wxData.key(L.step, iy, ix); keep.add(k);
+      let m = wxField.mk.get(k);
+      if (!m) { const el = document.createElement('div'); el.className = 'tmark'; m = new maplibregl.Marker({ element: el }).setLngLat([wrapLon(ix * L.step), iy * L.step]).addTo(map); wxField.mk.set(k, m); }
+      const col = ramp(v.stops, val), lum = (col[0] * 0.299 + col[1] * 0.587 + col[2] * 0.114) / 255, el = m.getElement();
       el.style.background = `rgb(${col})`; el.style.color = lum > 0.55 ? '#0d1b2a' : '#fff';
-      const icon = state.wxVar === 'temp' ? ico(wx(c.weather_code, c.is_day).icon) : v.arrow ? `<svg viewBox="0 0 24 24" style="transform:rotate(${(c.wind_direction_10m || 0) + 180}deg)"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>` : '';
+      const dir = wxData.point(L.step, iy, ix, 'wind_direction_10m') || 0;
+      const icon = state.wxVar === 'temp' ? ico(wx(wxData.point(L.step, iy, ix, 'weather_code'), wxData.point(L.step, iy, ix, 'is_day')).icon) : v.arrow ? `<svg viewBox="0 0 24 24" style="transform:rotate(${dir + 180}deg)"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>` : '';
       el.innerHTML = icon + esc(v.fmt(val));
-      wxGrid.markers.push(new maplibregl.Marker({ element: el }).setLngLat(p).addTo(map));
-    });
+    }
+    for (const [k, m] of wxField.mk) if (!keep.has(k)) { m.remove(); wxField.mk.delete(k); }
     const st = v.stops, lg = $('#legend'); lg.hidden = false;
     lg.querySelector('i').style.background = `linear-gradient(90deg,${st.map(x => x[1]).join(',')})`;
     $('#legLo').textContent = v.fmt(st[0][0]); $('#legHi').textContent = v.fmt(st[st.length - 1][0]);
+  }
+};
+
+/* forecast time bar: scrub or play the next 10 days on the map */
+const timeBar = {
+  play: null,
+  render() {
+    const bar = $('#wxBar'), T = wxData.times, show = (state.on.wxmap || state.on.wind) && T.length > 0;
+    bar.hidden = !show; if (!show) { if (timeBar.play) timeBar.toggle(); return; }
+    const sl = $('#wxSlider'), ni = wxData.nowIdx(), i = wxData.idx();
+    sl.min = ni; sl.max = T.length - 1; sl.value = i;
+    const d = new Date(T[i]);
+    $('#wxTime').textContent = i === ni ? 'Now' : `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  },
+  set(i) { const T = wxData.times; if (!T.length) return; wxData.sel = T[Math.max(0, Math.min(T.length - 1, i))]; wxData.emit(); },
+  toggle() {
+    if (timeBar.play) { clearInterval(timeBar.play); timeBar.play = null; $('#wxPlayIcon').setAttribute('d', 'M7 5l12 7-12 7z'); $('#wxPlay').setAttribute('aria-label', 'Play forecast'); return; }
+    $('#wxPlayIcon').setAttribute('d', 'M6 5h4v14H6zM14 5h4v14h-4z'); $('#wxPlay').setAttribute('aria-label', 'Pause forecast');
+    timeBar.play = setInterval(() => { const i = wxData.idx() + 1; timeBar.set(i >= wxData.times.length ? wxData.nowIdx() : i); }, 700);
+  }
+};
+
+/* animated wind particles drawn on a canvas over the map */
+const WIND_COL = [[10, 'rgba(255,255,255,.5)'], [20, 'rgba(225,240,255,.75)'], [35, 'rgba(158,208,255,.9)'], [50, 'rgba(247,228,99,.95)'], [70, 'rgba(245,154,59,.95)'], [1e9, 'rgba(232,69,44,.95)']];
+const wind = {
+  cv: null, ctx: null, parts: [], raf: 0, dirty: true, W: 0, H: 0, active: false,
+  on() {
+    if (!wind.cv) {
+      wind.cv = document.createElement('canvas'); wind.cv.id = 'windCanvas'; wind.cv.setAttribute('aria-hidden', 'true');
+      document.body.insertBefore(wind.cv, $('#map').nextSibling); wind.ctx = wind.cv.getContext('2d');
+    }
+    wind.active = true; wind.cv.hidden = false; wind.resize();
+    map.on('move', wind.onMove); map.on('resize', wind.resize); map.on('moveend', wind.onEnd);
+    wxData.start();
+    if (!reduceMotion) { cancelAnimationFrame(wind.raf); wind.raf = requestAnimationFrame(wind.frame); } else wind.still();
+  },
+  off() {
+    wind.active = false; cancelAnimationFrame(wind.raf); wind.raf = 0;
+    map.off('move', wind.onMove); map.off('resize', wind.resize); map.off('moveend', wind.onEnd);
+    if (wind.cv) { wind.ctx.clearRect(0, 0, wind.W, wind.H); wind.cv.hidden = true; }
+    timeBar.render(); wxData.stopIfIdle();
+  },
+  resize() {
+    if (!wind.cv) return; const dpr = Math.min(2, devicePixelRatio || 1), c = map.getContainer();
+    wind.W = c.clientWidth; wind.H = c.clientHeight; wind.cv.width = wind.W * dpr; wind.cv.height = wind.H * dpr;
+    wind.cv.style.width = wind.W + 'px'; wind.cv.style.height = wind.H + 'px'; wind.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.round(Math.min(isMobile() ? 900 : 2600, wind.W * wind.H / (isMobile() ? 420 : 360)));
+    wind.parts = Array.from({ length: n }, () => ({ x: null, age: 0, max: 0 })); wind.dirty = true;
+  },
+  onMove() { wind.dirty = true; },
+  onEnd() { if (reduceMotion && wind.active) wind.still(); },
+  fieldChanged() { if (wind.active && reduceMotion) wind.still(); },
+  occluded(ll) { const t = map.transform; return map.getProjection && map.getProjection() && map.getProjection().type === 'globe' && t.isLocationOccluded ? t.isLocationOccluded(ll) : false; },
+  spawn(p) {
+    for (let k = 0; k < 6; k++) {
+      const x = Math.random() * wind.W, y = Math.random() * wind.H, ll = map.unproject([x, y]);
+      if (!ll || !isFinite(ll.lat) || Math.abs(ll.lat) > 84) continue;
+      const q = map.project(ll); if (Math.abs(q.x - x) > 2 || Math.abs(q.y - y) > 2) continue;
+      if (wxData.interp('u', ll.lng, ll.lat) == null || wind.occluded(ll)) continue;
+      p.lng = ll.lng; p.lat = ll.lat; p.x = x; p.y = y; p.age = 0; p.max = 25 + Math.random() * 75; return;
+    }
+    p.x = null; p.age = 0; p.max = 0;
+  },
+  advance(segs, checkOcc) {
+    const mpp0 = 40075016.686 / (512 * Math.pow(2, map.getZoom())), k = 0.04;
+    for (const p of wind.parts) {
+      if (p.x == null || p.age >= p.max) { wind.spawn(p); continue; }
+      const u = wxData.interp('u', p.lng, p.lat), v = wxData.interp('v', p.lng, p.lat);
+      if (u == null || v == null) { p.age = p.max; continue; }
+      const sp = Math.hypot(u, v), mpp = mpp0 * Math.max(0.05, Math.cos(p.lat * RAD));
+      p.lat += v * k * mpp / 111320; p.lng = wrapLon(p.lng + u * k * mpp / (111320 * Math.max(0.05, Math.cos(p.lat * RAD))));
+      if (Math.abs(p.lat) > 84) { p.age = p.max; continue; }
+      const ll = new maplibregl.LngLat(p.lng, p.lat), q = map.project(ll);
+      if (q.x < -20 || q.y < -20 || q.x > wind.W + 20 || q.y > wind.H + 20 || (checkOcc && wind.occluded(ll))) { p.age = p.max; continue; }
+      let b = 0; while (sp > WIND_COL[b][0]) b++;
+      segs[b].push(p.x, p.y, q.x, q.y); p.x = q.x; p.y = q.y; p.age++;
+    }
+  },
+  stroke(segs) {
+    const c = wind.ctx; c.lineWidth = isMobile() ? 1.15 : 1.3; c.lineCap = 'round';
+    segs.forEach((a, b) => { if (!a.length) return; c.strokeStyle = WIND_COL[b][1]; c.beginPath(); for (let i = 0; i < a.length; i += 4) { c.moveTo(a[i], a[i + 1]); c.lineTo(a[i + 2], a[i + 3]); } c.stroke(); });
+  },
+  frame() {
+    wind.raf = requestAnimationFrame(wind.frame);
+    if (document.hidden || !wind.active) return;
+    const c = wind.ctx;
+    if (!wxData.grid('u')) { c.clearRect(0, 0, wind.W, wind.H); return; }
+    if (wind.dirty) {
+      c.clearRect(0, 0, wind.W, wind.H);
+      for (const p of wind.parts) if (p.x != null) { const q = map.project([p.lng, p.lat]); p.x = q.x; p.y = q.y; }
+      wind.dirty = false;
+    } else {
+      c.globalCompositeOperation = 'destination-in'; c.fillStyle = isMobile() ? 'rgba(0,0,0,0.85)' : 'rgba(0,0,0,0.9)'; c.fillRect(0, 0, wind.W, wind.H); c.globalCompositeOperation = 'source-over';
+    }
+    const segs = WIND_COL.map(() => []), globe = map.getZoom() < 6;
+    wind.advance(segs, globe); wind.stroke(segs);
+  },
+  still() {
+    if (!wind.active || !wind.ctx) return; const c = wind.ctx; c.clearRect(0, 0, wind.W, wind.H);
+    if (!wxData.grid('u')) return;
+    wind.parts.forEach(p => { p.x = null; });
+    for (let i = 0; i < 18; i++) { const segs = WIND_COL.map(() => []); wind.advance(segs, true); wind.stroke(segs); }
+  }
+};
+
+/* elevation from the terrain tiles, for the readout */
+const dem = {
+  tiles: new Map(),
+  load(z, x, y) {
+    const k = z + '/' + x + '/' + y; if (dem.tiles.has(k)) return dem.tiles.get(k);
+    const pr = new Promise(res => {
+      const im = new Image(); im.crossOrigin = 'anonymous';
+      im.onload = () => { try { const c = document.createElement('canvas'); c.width = c.height = 256; const x2 = c.getContext('2d', { willReadFrequently: true }); x2.drawImage(im, 0, 0); res(x2.getImageData(0, 0, 256, 256).data); } catch (e) { res(null); } };
+      im.onerror = () => res(null);
+      im.src = TERR.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    });
+    dem.tiles.set(k, pr); if (dem.tiles.size > 40) dem.tiles.delete(dem.tiles.keys().next().value);
+    return pr;
+  },
+  async at(lng, lat) {
+    const z = Math.max(3, Math.min(12, Math.round(map.getZoom()) + 1)), n = 2 ** z, la = Math.max(-85, Math.min(85, lat));
+    const xt = (wrapLon(lng) + 180) / 360 * n, yt = (1 - Math.log(Math.tan(la * RAD) + 1 / Math.cos(la * RAD)) / Math.PI) / 2 * n;
+    const tx = Math.min(n - 1, Math.floor(xt)), ty = Math.min(n - 1, Math.floor(yt)), d = await dem.load(z, tx, ty); if (!d) return null;
+    const i = (Math.min(255, Math.floor((yt - ty) * 256)) * 256 + Math.min(255, Math.floor((xt - tx) * 256))) * 4;
+    return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768;
+  }
+};
+
+/* live readout under the cursor (computer) or at a centre crosshair (phone) */
+const readout = {
+  el: null, ret: null, touch: matchMedia('(hover: none)').matches, ll: null, pt: null, queued: false, seq: 0, active: false,
+  on() {
+    if (!readout.el) {
+      readout.el = document.createElement('div'); readout.el.className = 'readout'; readout.el.setAttribute('aria-live', 'off'); readout.el.hidden = true; document.body.appendChild(readout.el);
+      readout.ret = document.createElement('div'); readout.ret.className = 'reticle'; readout.ret.hidden = true; readout.ret.setAttribute('aria-hidden', 'true'); document.body.appendChild(readout.ret);
+    }
+    readout.active = true; wxData.start();
+    if (readout.touch) { map.on('move', readout.onCenter); readout.onCenter(); }
+    else { map.getCanvas().addEventListener('mousemove', readout.onMouse); map.getCanvas().addEventListener('mouseleave', readout.hide); }
+  },
+  off() {
+    readout.active = false; map.off('move', readout.onCenter);
+    map.getCanvas().removeEventListener('mousemove', readout.onMouse); map.getCanvas().removeEventListener('mouseleave', readout.hide);
+    readout.hide(); if (readout.ret) readout.ret.hidden = true; wxData.stopIfIdle();
+  },
+  hide() { if (readout.el) readout.el.hidden = true; readout.ll = null; },
+  panelOpen: () => PANELS.some(p => !document.getElementById(p).hidden),
+  onMouse(e) {
+    const r = map.getCanvas().getBoundingClientRect(); readout.pt = [e.clientX, e.clientY];
+    const ll = map.unproject([e.clientX - r.left, e.clientY - r.top]), q = map.project(ll);
+    if (Math.abs(q.x - (e.clientX - r.left)) > 3 || Math.abs(q.y - (e.clientY - r.top)) > 3) { readout.hide(); return; }
+    readout.ll = ll; readout.queue();
+  },
+  onCenter() {
+    if (!readout.active) return;
+    const open = isMobile() && readout.panelOpen(); readout.ret.hidden = open;
+    if (open) { readout.hide(); return; }
+    const c = map.getContainer(); readout.pt = [c.clientWidth / 2, c.clientHeight / 2];
+    readout.ll = map.getCenter(); readout.queue();
+  },
+  again() { if (readout.active && readout.ll) readout.queue(); },
+  queue() { if (readout.queued) return; readout.queued = true; requestAnimationFrame(() => { readout.queued = false; readout.render(); }); },
+  render() {
+    const ll = readout.ll, el = readout.el; if (!ll || !el) return;
+    const t = wxData.interp('temperature_2m', ll.lng, ll.lat), u = wxData.interp('u', ll.lng, ll.lat), v = wxData.interp('v', ll.lng, ll.lat);
+    const parts = [];
+    if (t != null) parts.push(`<b>${U.t(t)}</b>`);
+    if (u != null && v != null) { const sp = Math.hypot(u, v), from = (Math.atan2(-u, -v) / RAD + 360) % 360; parts.push(`<span class="ro-wind"><svg viewBox="0 0 24 24" style="transform:rotate(${from + 180}deg)"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>${compass(from)} ${U.w(sp)}</span>`); }
+    const xv = WXV[state.wxVar];
+    if (state.on.wxmap && !['temp', 'wind'].includes(state.wxVar)) { const val = wxData.interp(xv.key, ll.lng, ll.lat); if (val != null) parts.push(`${xv.name} ${esc(xv.fmt(val))}`); }
+    if (wxData.times.length && wxData.idx() !== wxData.nowIdx()) parts.push(`<span class="ro-mute">${esc($('#wxTime').textContent)}</span>`);
+    const my = ++readout.seq;
+    el.innerHTML = `<div>${parts.join(' · ') || '<span class="ro-mute">Weather loading…</span>'}</div><div class="ro-mute"><span class="ro-ele">…</span> · ${ll.lat.toFixed(4)}, ${wrapLon(ll.lng).toFixed(4)}</div>`;
+    el.hidden = false;
+    readout.place();
+    dem.at(ll.lng, ll.lat).then(h => { if (my !== readout.seq) return; const s2 = el.querySelector('.ro-ele'); if (s2) s2.textContent = h == null ? '' : h < -5 ? `sea depth ${U.h(-h)}` : `height ${U.h(Math.max(0, h))}`; });
+  },
+  place() {
+    const el = readout.el, [x, y] = readout.pt || [0, 0], w = el.offsetWidth, h = el.offsetHeight;
+    if (readout.touch) { el.style.left = Math.round(x - w / 2) + 'px'; el.style.top = Math.round(y + 26) + 'px'; return; }
+    el.style.left = Math.round(x + 18 + w > innerWidth - 8 ? x - w - 14 : x + 18) + 'px';
+    el.style.top = Math.round(y + 18 + h > innerHeight - 8 ? y - h - 12 : y + 18) + 'px';
   }
 };
 
@@ -516,11 +781,11 @@ function setupLayers() {
   addRaster('sp-geoW', GIBS('GOES-West_ABI_GeoColor', 'default', 7, 'png'), 7, ATTR.nasa, 0.85, 'slot-space');
   addRaster('sp-hima', GIBS('Himawari_AHI_Band13_Clean_Infrared', 'default', 6, 'png'), 6, ATTR.nasa, 0.7, 'slot-space');
   map.addSource('wxfield', { type: 'image', url: blankPng(), coordinates: [[-180, 75], [180, 75], [180, -65], [-180, -65]] });
-  addLayer({ id: 'wxfield', type: 'raster', source: 'wxfield', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'slot-radar');
+  addLayer({ id: 'wxfield', type: 'raster', source: 'wxfield', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear', 'raster-opacity': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 0.25] } }, 'slot-radar');
   if (HAS_VECTOR) addLayer({ id: 'rivers', type: 'line', source: 'openmaptiles', 'source-layer': 'waterway', minzoom: 5, layout: { visibility: 'none', 'line-cap': 'round' },
     paint: { 'line-color': '#29a3ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, ['match', ['get', 'class'], 'river', 1.4, 0.4], 14, ['match', ['get', 'class'], 'river', 5, 2]] } }, 'slot-traffic');
   map.addSource('night', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  addLayer({ id: 'night', type: 'fill', source: 'night', layout: { visibility: 'none' }, paint: { 'fill-color': '#04122a', 'fill-opacity': ['get', 'o'], 'fill-antialias': false } }, 'slot-top');
+  addLayer({ id: 'night', type: 'fill', source: 'night', layout: { visibility: 'none' }, paint: { 'fill-color': '#04122a', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 5, ['get', 'o'], 8, 0], 'fill-antialias': false } }, 'slot-top');
   // contours on top of everything but labels
   try {
     demSource = new mlcontour.DemSource({ url: TERR, encoding: 'terrarium', maxzoom: 13, worker: true });
@@ -568,6 +833,7 @@ function setupLayers() {
   setInterval(refreshLive, 10 * 60000);
   map.on('zoomend', () => { if (state.on.terrain) applyTerrain(); });
   bindMap();
+  $$('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach(e => { e.classList.toggle('maplibregl-compact-show', false); e.open = false; });
   $('#boot').classList.add('gone'); setTimeout(() => $('#boot').remove(), 800);
   setStatus('Tap anywhere for address, weather and more');
   if (!location.hash && !reduceMotion) spin();
@@ -598,6 +864,7 @@ function toolState() {
   $('#layersBtn').setAttribute('aria-expanded', String(!$('#layers').hidden));
   $('#routeBtn').setAttribute('aria-expanded', String(!$('#route').hidden));
   $('#timeBtn').setAttribute('aria-expanded', String(!$('#time').hidden || timeTravel.active));
+  if (readout.active && readout.touch) readout.onCenter();
 }
 function openPanel(id) {
   for (const p of PANELS) {
@@ -677,10 +944,28 @@ function attachAC(input, list, onPick) {
   list.addEventListener('click', e => { if (list.dataset.owner !== input.id) return; const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); e.stopPropagation(); pick(items[+li.dataset.i]); } });
   function pick(it) { hide(); if (it) onPick(it); }
 }
+/* cinematic camera: arc over the globe, tilt down on arrival, optional slow orbit */
+const cine = { token: 0 };
+function viewPad() {
+  if (isMobile()) { const sheet = PANELS.some(p => !document.getElementById(p).hidden); return { top: 90, bottom: sheet ? Math.round(innerHeight * 0.58) : 90, left: 30, right: 30 }; }
+  const left = ['info', 'route', 'measure'].some(p => !document.getElementById(p).hidden), right = ['layers', 'fc', 'time'].some(p => !document.getElementById(p).hidden);
+  return { top: 120, bottom: 70, left: left ? 440 : 60, right: right ? 380 : 70 };
+}
+function padOffset() { const p = viewPad(); return [(p.left - p.right) / 2, (p.top - p.bottom) / 2]; }
+function flyCine(o, orbit) {
+  const tk = ++cine.token;
+  if (reduceMotion) { map.jumpTo({ center: o.center, zoom: o.zoom, pitch: o.pitch, bearing: o.bearing }); return; }
+  map.flyTo({ center: o.center, zoom: o.zoom, pitch: o.pitch, bearing: o.bearing, offset: o.offset || [0, 0], speed: 0.75, curve: 1.55, essential: true });
+  if (orbit) map.once('moveend', () => { if (tk === cine.token) map.easeTo({ bearing: map.getBearing() + 80, duration: 28000, easing: t => t }); });
+}
 function goTo(it) {
-  if (it.extent) map.fitBounds([[it.extent[0], it.extent[3]], [it.extent[2], it.extent[1]]], { padding: 60, maxZoom: 16, duration: 2500 });
-  else if (it.bbox) map.fitBounds([[+it.bbox[2], +it.bbox[0]], [+it.bbox[3], +it.bbox[1]]], { padding: 60, maxZoom: 16, duration: 2500 });
-  else map.flyTo({ center: [it.lng, it.lat], zoom: Math.max(map.getZoom(), 15), duration: 2500 });
+  const b = it.extent ? [[it.extent[0], it.extent[3]], [it.extent[2], it.extent[1]]] : it.bbox ? [[+it.bbox[2], +it.bbox[0]], [+it.bbox[3], +it.bbox[1]]] : null;
+  let cam = null;
+  if (b) { try { cam = map.cameraForBounds(b, { padding: viewPad(), maxZoom: 16 }); } catch (e) { cam = null; } }
+  const zoom = cam && isFinite(cam.zoom) ? Math.min(16, cam.zoom) : 15.5;
+  const pitch = zoom >= 13 ? 55 : zoom >= 8 ? 35 : 0, bearing = zoom >= 13 ? map.getBearing() - 25 : 0;
+  if (cam && cam.center) flyCine({ center: cam.center, zoom, pitch, bearing });
+  else flyCine({ center: [it.lng, it.lat], zoom, pitch, bearing, offset: padOffset() });
 }
 
 /* ---------- place panel ---------- */
@@ -843,7 +1128,7 @@ async function volcCard(p) {
 function view3D(ll, zoom = 14.5) {
   if (state.base !== 'satellite') setBase('satellite');
   if (!state.on.terrain) setToggle('terrain', true);
-  map.flyTo({ center: ll, zoom, pitch: 68, bearing: map.getBearing() - 30, duration: reduceMotion ? 0 : 3200 });
+  flyCine({ center: ll, zoom, pitch: 70, bearing: map.getBearing() - 35, offset: padOffset() }, true);
 }
 const M3D = { pit: ['Open pit', '#ff8a1a'], dump: ['Waste dump', '#c0824a'], tailings: ['Tailings', '#39c0c0'], plant: ['Plant / mine buildings', '#ffd23f'], shaft: ['Shaft', '#ff3b30'], portal: ['Adit / portal', '#ff3b30'], old: ['Old workings', '#c879ff'] };
 async function mine3D(ll) {
@@ -1090,6 +1375,7 @@ const measure = {
 
 /* ---------- map interaction ---------- */
 function bindMap() {
+  map.on('movestart', e => { if (e.originalEvent) cine.token++; });
   map.on('click', e => {
     if (measure.on) { measure.add(e.lngLat); return; }
     const layers = ['mines-cl', 'mines-pt', 'volc', 'route-alt'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
@@ -1108,7 +1394,7 @@ function bindMap() {
 /* ---------- UI wiring ---------- */
 function unitsLabel() { $('#unitsLbl').textContent = metric ? '°C · km' : '°F · mi'; }
 function bindUI() {
-  attachAC($('#q'), $('#results'), it => { $('#q').value = it.title; $('#clearQ').hidden = false; goTo(it); openPlace({ lng: it.lng, lat: it.lat }, { title: it.title, address: it.address, kind: it.kind }); });
+  attachAC($('#q'), $('#results'), it => { $('#q').value = it.title; $('#clearQ').hidden = false; openPlace({ lng: it.lng, lat: it.lat }, { title: it.title, address: it.address, kind: it.kind }); goTo(it); });
   $('#q').addEventListener('input', () => { $('#clearQ').hidden = !$('#q').value; });
   $('#clearQ').addEventListener('click', () => { $('#q').value = ''; $('#clearQ').hidden = true; $('#q').focus(); });
   $('#searchForm').addEventListener('submit', e => e.preventDefault());
@@ -1145,12 +1431,14 @@ function bindUI() {
   $('#unitsBtn').addEventListener('click', () => {
     metric = !metric; LS.set('metric', metric); unitsLabel(); if (scale) scale.setUnit(metric ? 'metric' : 'imperial');
     if (lastWx && !$('#info').hidden) renderWeather(lastWx); if (!$('#fc').hidden) renderForecast();
-    if (state.on.wxmap) wxGrid.draw(); if (rt.routes.length) drawRoutes(); measure.draw();
+    wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw();
     if (map.getSource('contours')) { map.getSource('contours').setTiles([contourUrl()]); map.setLayoutProperty('contour-labels', 'text-field', ['concat', ['number-format', ['get', 'ele'], {}], metric ? ' m' : ' ft']); }
   });
   $('#radarPlay').addEventListener('click', radar.toggle);
   $('#radarSlider').addEventListener('input', e => radar.show(+e.target.value));
-  $('#wxVar').addEventListener('change', e => { state.wxVar = e.target.value; LS.set('wxVar', state.wxVar); wxGrid.draw(); });
+  $('#wxVar').addEventListener('change', e => { state.wxVar = e.target.value; LS.set('wxVar', state.wxVar); wxData.emit(); });
+  $('#wxPlay').addEventListener('click', timeBar.toggle);
+  $('#wxSlider').addEventListener('input', e => timeBar.set(+e.target.value));
   $('#soilVar').addEventListener('change', e => { state.soilVar = e.target.value; LS.set('soilVar', state.soilVar); const s = map.getSource('soil'); if (s) s.setTiles([ISRIC(...soilArgs())]); });
   $('#mineGroup').addEventListener('change', e => { mines.group = e.target.value; mines.apply(); });
   $('#satDate').addEventListener('change', e => { state.satDate = e.target.value; const s = map.getSource('sp-photo'); if (s) s.setTiles([GIBS('VIIRS_NOAA20_CorrectedReflectance_TrueColor', state.satDate, 9, 'jpg')]); });

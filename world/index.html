@@ -188,6 +188,13 @@
 </div>
 
 <div class="bottom">
+  <div id="wxBar" class="radar-bar wx-bar" hidden>
+    <button id="wxPlay" type="button" class="icon-btn" aria-label="Play forecast">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path id="wxPlayIcon" d="M7 5l12 7-12 7z" fill="currentColor"/></svg>
+    </button>
+    <input id="wxSlider" type="range" min="0" max="0" value="0" aria-label="Forecast time, next 10 days">
+    <span id="wxTime" class="nowrap">Now</span>
+  </div>
   <div id="radarBar" class="radar-bar" hidden>
     <button id="radarPlay" type="button" class="icon-btn" aria-label="Play radar animation">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path id="radarPlayIcon" d="M7 5l12 7-12 7z" fill="currentColor"/></svg>

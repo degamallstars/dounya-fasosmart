@@ -104,6 +104,9 @@ async function buildStyle() {
       layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#dfe6ee' } }, { id: 'osm', type: 'raster', source: 'osm', layout: { visibility: 'none' } }] };
   }
   vecLayers = HAS_VECTOR ? s.layers.filter(l => l.type !== 'background') : [];
+  // some buildings have no recorded height; treat those as 0 instead of failing the style check
+  const b3 = s.layers.find(l => l.id === 'building-3d');
+  if (b3 && b3.paint) { b3.paint['fill-extrusion-height'] = ['coalesce', ['get', 'render_height'], 0]; b3.paint['fill-extrusion-base'] = ['coalesce', ['get', 'render_min_height'], 0]; }
   const anc = s.layers.find(l => l['source-layer'] && (['transportation', 'building', 'boundary'].includes(l['source-layer']) || l.type === 'symbol'));
   ANCHOR = anc ? anc.id : undefined;
   const sym = s.layers.find(l => l.type === 'symbol'); FIRST_SYMBOL = sym ? sym.id : undefined;
@@ -163,14 +166,21 @@ const DEFS = [];
 const def = (id, sec, label, desc, on, off, extra = '') => DEFS.push({ id, sec, label, desc, on, off, extra });
 const SPACE = ['sp-photo', 'sp-night', 'sp-city', 'sp-snow', 'sp-seaice', 'sp-land', 'sp-soilm', 'sp-ndvi', 'sp-geoE', 'sp-geoW', 'sp-hima', 'soil'];
 function terrainExag() { const z = map.getZoom(); return z < 8 ? 1.6 : z > 12 ? 1 : 1.6 - (z - 8) * 0.15; }
-function applyTerrain() { if (state.on.terrain) map.setTerrain({ source: 'dem', exaggeration: terrainExag() }); }
+// setTerrain() rebuilds the whole 3D ground, so after the first call only the height factor is changed in place
+function applyTerrain() {
+  if (!state.on.terrain) return;
+  const ex = Math.round(terrainExag() * 20) / 20, t = map.terrain;
+  if (!t) { map.setTerrain({ source: 'dem', exaggeration: ex }); return; }
+  if (Math.abs(t.exaggeration - ex) < 0.01) return;
+  t.exaggeration = ex; if (t.options) t.options.exaggeration = ex; map.triggerRepaint();
+}
 
 def('globe', 'viewToggles', 'Globe view', 'See the Earth as a sphere when zoomed out', () => map.setProjection({ type: 'globe' }), () => map.setProjection({ type: 'mercator' }));
 def('buildings', 'viewToggles', '3D buildings', 'Real building heights from OpenStreetMap, zoom in to a town', applyBase, applyBase);
 def('labels', 'viewToggles', 'Roads & place names', 'Shown over the satellite view', applyBase, applyBase);
 def('readout', 'viewToggles', 'Live readout', 'Temperature, wind and height under your cursor (on a phone, at the centre crosshair)', () => readout.on(), () => readout.off());
 def('terrain', 'terrainToggles', '3D terrain', 'Mountains and valleys at true scale up close, gently raised from afar',
-  () => { applyTerrain(); if (map.getPitch() < 25) map.easeTo({ pitch: 60, duration: 1200 }); }, () => map.setTerrain(null));
+  () => { applyTerrain(); if (map.getPitch() < 25 && !map.isMoving()) map.easeTo({ pitch: 60, duration: 1200 }); }, () => map.setTerrain(null));
 def('contours', 'terrainToggles', 'Contour lines', 'Elevation lines with labels, zoom 8 and closer', () => { setVis('contour-lines', 1); setVis('contour-labels', 1); }, () => { setVis('contour-lines', 0); setVis('contour-labels', 0); });
 def('hillshade', 'terrainToggles', 'Relief shading', 'Shadows that reveal slopes and ridges', () => setVis('hillshade', 1), () => setVis('hillshade', 0));
 def('relief', 'terrainToggles', 'Elevation colours', 'Green lowlands through brown hills to white peaks', () => setVis('elev-color', 1), () => setVis('elev-color', 0));
@@ -188,7 +198,7 @@ def('nightlights', 'spaceToggles', 'Night lights, last night', 'Lit and dark are
 def('citylights', 'spaceToggles', 'City lights, clear view', 'Cloud-free night lights composite (2016)', () => setVis('sp-city', 1), () => setVis('sp-city', 0));
 def('ndvi', 'spaceToggles', 'Vegetation health', 'Green = lush crops and forest, brown = dry or bare (8-day)', () => setVis('sp-ndvi', 1), () => setVis('sp-ndvi', 0));
 def('soilm', 'spaceToggles', 'Soil moisture', 'Wet to dry topsoil from NASA SMAP, a few days old', () => setVis('sp-soilm', 1), () => setVis('sp-soilm', 0));
-def('snow', 'spaceToggles', 'Snow cover', 'Snow on the ground, latest daily pass', () => setVis('sp-snow', 1), () => setVis('sp-snow', 0));
+def('snow', 'spaceToggles', 'Snow cover', 'Snow on the ground from yesterday’s pass (clouds leave gaps)', () => setVis('sp-snow', 1), () => setVis('sp-snow', 0));
 def('seaice', 'spaceToggles', 'Sea ice', 'Frozen ocean, daily', () => setVis('sp-seaice', 1), () => setVis('sp-seaice', 0));
 def('landcover', 'spaceToggles', 'Land cover', 'Forest, grassland, cropland, desert, ice, water, cities (2024)', () => setVis('sp-land', 1), () => setVis('sp-land', 0));
 def('mines', 'resToggles', 'Mines & minerals', 'Active and closed mines, plants and deposits worldwide (USGS)', () => mines.on(), () => mines.off());
@@ -201,15 +211,17 @@ function renderToggles() {
     const box = document.getElementById(d.sec);
     box.insertAdjacentHTML('beforeend', `<label class="tg"><input type="checkbox" data-t="${d.id}" ${state.on[d.id] ? 'checked' : ''}><span class="sw"></span><span><b>${d.label}</b><small>${d.desc}</small></span></label>${d.extra}`);
   }
-  $$('[data-t]').forEach(i => i.addEventListener('change', () => setToggle(i.dataset.t, i.checked)));
+  $$('[data-t]').forEach(i => i.addEventListener('change', () => setToggle(i.dataset.t, i.checked, true)));
   $('#bases').innerHTML = Object.entries(BASES).map(([k, b]) => `<button type="button" class="base" data-base="${k}" aria-pressed="${k === state.base}"><i style="background:${b.sw}"></i>${b.name}</button>`).join('');
   $$('#bases .base').forEach(b => b.addEventListener('click', () => setBase(b.dataset.base)));
 }
-function setToggle(id, v) {
+// from a tap, the switch moves first and the map work runs on the next frame, so the page never feels stuck
+function setToggle(id, v, fromTap) {
   const d = DEFS.find(x => x.id === id); if (!d) return;
   state.on[id] = !!v; LS.set('on', state.on);
   const cb = document.querySelector(`[data-t="${id}"]`); if (cb) cb.checked = !!v;
-  try { v ? d.on() : d.off(); } catch (e) { console.warn(id, e); }
+  const run = () => { if (state.on[id] !== !!v) return; try { v ? d.on() : d.off(); } catch (e) { console.warn(id, e); } mapKey.render(); };
+  if (fromTap) requestAnimationFrame(() => setTimeout(run, 0)); else run();
 }
 
 /* ---------- day / night ---------- */
@@ -348,14 +360,14 @@ const wxData = {
     if (isNaN(a) || isNaN(b) || isNaN(c) || isNaN(d)) return null;
     return a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + d * tx * ty;
   },
-  emit() { wxData.memo = {}; wxField.draw(); wind.fieldChanged(); timeBar.render(); readout.again(); }
+  emit() { wxData.memo = {}; wxField.draw(); wind.fieldChanged(); timeBar.render(); readout.again(); mapKey.render(); }
 };
 
 /* weather map: coloured field + value markers */
 const wxField = {
   mk: new Map(),
   on() { wxData.start(); wxField.draw(); },
-  off() { wxField.clear(); setVis('wxfield', 0); $('#legend').hidden = true; timeBar.render(); wxData.stopIfIdle(); },
+  off() { wxField.clear(); setVis('wxfield', 0); timeBar.render(); wxData.stopIfIdle(); },
   clear() { wxField.mk.forEach(m => m.remove()); wxField.mk.clear(); },
   draw() {
     if (!state.on.wxmap || !map.getSource('wxfield')) return;
@@ -389,9 +401,6 @@ const wxField = {
       el.innerHTML = icon + esc(v.fmt(val));
     }
     for (const [k, m] of wxField.mk) if (!keep.has(k)) { m.remove(); wxField.mk.delete(k); }
-    const st = v.stops, lg = $('#legend'); lg.hidden = false;
-    lg.querySelector('i').style.background = `linear-gradient(90deg,${st.map(x => x[1]).join(',')})`;
-    $('#legLo').textContent = v.fmt(st[0][0]); $('#legHi').textContent = v.fmt(st[st.length - 1][0]);
   }
 };
 
@@ -415,6 +424,7 @@ const timeBar = {
 };
 
 /* animated wind particles drawn on a canvas over the map */
+const WIND_MAXZ = 12; // closer than this the weather grid is too coarse for streaks to mean much
 const WIND_COL = [[10, 'rgba(255,255,255,.5)'], [20, 'rgba(225,240,255,.75)'], [35, 'rgba(158,208,255,.9)'], [50, 'rgba(247,228,99,.95)'], [70, 'rgba(245,154,59,.95)'], [1e9, 'rgba(232,69,44,.95)']];
 const wind = {
   cv: null, ctx: null, parts: [], raf: 0, dirty: true, W: 0, H: 0, active: false,
@@ -438,10 +448,15 @@ const wind = {
     if (!wind.cv) return; const dpr = Math.min(2, devicePixelRatio || 1), c = map.getContainer();
     wind.W = c.clientWidth; wind.H = c.clientHeight; wind.cv.width = wind.W * dpr; wind.cv.height = wind.H * dpr;
     wind.cv.style.width = wind.W + 'px'; wind.cv.style.height = wind.H + 'px'; wind.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(isMobile() ? 900 : 2600, wind.W * wind.H / (isMobile() ? 420 : 360)));
+    const n = Math.round(Math.min(isMobile() ? 700 : 2000, wind.W * wind.H / (isMobile() ? 480 : 420)));
     wind.parts = Array.from({ length: n }, () => ({ x: null, age: 0, max: 0 })); wind.dirty = true;
   },
-  onMove() { wind.dirty = true; },
+  // streaks pause while the camera moves (redrawing thousands of them per frame made 3D slow) and come back when it stops
+  moved: 0,
+  onMove() { wind.dirty = true; wind.moved = performance.now(); },
+  // with 3D terrain tilted, streaks must follow the ground; otherwise the flat projection is much cheaper
+  proj(ll) { return wind.useT ? map.project(ll) : map.transform.locationToScreenPoint(ll instanceof maplibregl.LngLat ? ll : maplibregl.LngLat.convert(ll)); },
+  useT: false,
   onEnd() { if (reduceMotion && wind.active) wind.still(); },
   fieldChanged() { if (wind.active && reduceMotion) wind.still(); },
   occluded(ll) { const t = map.transform; return map.getProjection && map.getProjection() && map.getProjection().type === 'globe' && t.isLocationOccluded ? t.isLocationOccluded(ll) : false; },
@@ -449,7 +464,7 @@ const wind = {
     for (let k = 0; k < 6; k++) {
       const x = Math.random() * wind.W, y = Math.random() * wind.H, ll = map.unproject([x, y]);
       if (!ll || !isFinite(ll.lat) || Math.abs(ll.lat) > 84) continue;
-      const q = map.project(ll); if (Math.abs(q.x - x) > 2 || Math.abs(q.y - y) > 2) continue;
+      const q = wind.proj(ll); if (Math.abs(q.x - x) > 2 || Math.abs(q.y - y) > 2) continue;
       if (wxData.interp('u', ll.lng, ll.lat) == null || wind.occluded(ll)) continue;
       p.lng = ll.lng; p.lat = ll.lat; p.x = x; p.y = y; p.age = 0; p.max = 25 + Math.random() * 75; return;
     }
@@ -464,7 +479,7 @@ const wind = {
       const sp = Math.hypot(u, v), mpp = mpp0 * Math.max(0.05, Math.cos(p.lat * RAD));
       p.lat += v * k * mpp / 111320; p.lng = wrapLon(p.lng + u * k * mpp / (111320 * Math.max(0.05, Math.cos(p.lat * RAD))));
       if (Math.abs(p.lat) > 84) { p.age = p.max; continue; }
-      const ll = new maplibregl.LngLat(p.lng, p.lat), q = map.project(ll);
+      const ll = new maplibregl.LngLat(p.lng, p.lat), q = wind.proj(ll);
       if (q.x < -20 || q.y < -20 || q.x > wind.W + 20 || q.y > wind.H + 20 || (checkOcc && wind.occluded(ll))) { p.age = p.max; continue; }
       let b = 0; while (sp > WIND_COL[b][0]) b++;
       segs[b].push(p.x, p.y, q.x, q.y); p.x = q.x; p.y = q.y; p.age++;
@@ -478,10 +493,13 @@ const wind = {
     wind.raf = requestAnimationFrame(wind.frame);
     if (document.hidden || !wind.active) return;
     const c = wind.ctx;
-    if (!wxData.grid('u')) { c.clearRect(0, 0, wind.W, wind.H); return; }
+    if (!wxData.grid('u') || map.getZoom() > WIND_MAXZ) { if (!wind.blank) { c.clearRect(0, 0, wind.W, wind.H); wind.blank = true; } return; }
+    if (performance.now() - wind.moved < 220) { if (!wind.blank) { c.clearRect(0, 0, wind.W, wind.H); wind.blank = true; } return; }
+    wind.blank = false;
     if (wind.dirty) {
       c.clearRect(0, 0, wind.W, wind.H);
-      for (const p of wind.parts) if (p.x != null) { const q = map.project([p.lng, p.lat]); p.x = q.x; p.y = q.y; }
+      wind.useT = !!map.terrain && map.getPitch() > 15 && map.getZoom() > 6;
+      for (const p of wind.parts) if (p.x != null) { const q = wind.proj([p.lng, p.lat]); p.x = q.x; p.y = q.y; }
       wind.dirty = false;
     } else {
       c.globalCompositeOperation = 'destination-in'; c.fillStyle = isMobile() ? 'rgba(0,0,0,0.85)' : 'rgba(0,0,0,0.9)'; c.fillRect(0, 0, wind.W, wind.H); c.globalCompositeOperation = 'source-over';
@@ -491,7 +509,8 @@ const wind = {
   },
   still() {
     if (!wind.active || !wind.ctx) return; const c = wind.ctx; c.clearRect(0, 0, wind.W, wind.H);
-    if (!wxData.grid('u')) return;
+    if (!wxData.grid('u') || map.getZoom() > WIND_MAXZ) return;
+    wind.useT = !!map.terrain && map.getPitch() > 15 && map.getZoom() > 6;
     wind.parts.forEach(p => { p.x = null; });
     for (let i = 0; i < 18; i++) { const segs = WIND_COL.map(() => []); wind.advance(segs, true); wind.stroke(segs); }
   }
@@ -567,8 +586,13 @@ const readout = {
     el.innerHTML = `<div>${parts.join(' · ') || '<span class="ro-mute">Weather loading…</span>'}</div><div class="ro-mute"><span class="ro-ele">…</span> · ${ll.lat.toFixed(4)}, ${wrapLon(ll.lng).toFixed(4)}</div>`;
     el.hidden = false;
     readout.place();
-    dem.at(ll.lng, ll.lat).then(h => { if (my !== readout.seq) return; const s2 = el.querySelector('.ro-ele'); if (s2) s2.textContent = h == null ? '' : h < -5 ? `sea depth ${U.h(-h)}` : `height ${U.h(Math.max(0, h))}`; });
+    readout.ele(my);
   },
+  // the height lookup downloads an elevation tile, so it waits until the cursor or the map rests for a moment
+  ele: debounce(my => {
+    const ll = readout.ll, el = readout.el; if (!ll || my !== readout.seq) return;
+    dem.at(ll.lng, ll.lat).then(h => { if (my !== readout.seq) return; const s2 = el.querySelector('.ro-ele'); if (s2) s2.textContent = h == null ? '' : h < -5 ? `sea depth ${U.h(-h)}` : `height ${U.h(Math.max(0, h))}`; });
+  }, 180),
   place() {
     const el = readout.el, [x, y] = readout.pt || [0, 0], w = el.offsetWidth, h = el.offsetHeight;
     if (readout.touch) { el.style.left = Math.round(x - w / 2) + 'px'; el.style.top = Math.round(y + 26) + 'px'; return; }
@@ -585,19 +609,29 @@ const radar = {
     catch (e) { toast('Rain radar is unavailable right now.'); setToggle('radar', false); return; }
     if (!state.on.radar) return;
     radar.clear();
+    // every frame gets a layer, but only the one on screen (and the next one while playing) is switched on,
+    // so the browser downloads one set of radar tiles instead of all 13 at once
     radar.frames.forEach((f, i) => {
       const id = 'rv' + i;
       map.addSource(id, { type: 'raster', tiles: [radar.host + f.path + '/256/{z}/{x}/{y}/2/1_1.png'], tileSize: 256, maxzoom: 7, attribution: 'Radar © RainViewer' });
-      addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 0, 'raster-fade-duration': 0 } }, 'slot-radar');
+      addLayer({ id, type: 'raster', source: id, layout: { visibility: 'none' }, paint: { 'raster-opacity': 0, 'raster-fade-duration': 0 } }, 'slot-radar');
     });
     const sl = $('#radarSlider'); sl.max = Math.max(0, radar.frames.length - 1); radar.show(radar.frames.length - 1);
     $('#radarBar').hidden = false;
     clearInterval(radar.timer); radar.timer = setInterval(() => { if (state.on.radar) radar.start(); }, 10 * 60000);
   },
+  // radar pixels are about 1 km wide; past zoom 7 they are only stretched, so the layer fades as you get closer
+  OPAC: ['interpolate', ['linear'], ['zoom'], 6, 0.75, 9, 0.5, 12, 0.25],
   show(i) {
     if (!radar.frames.length) return;
-    if (map.getLayer('rv' + radar.i)) map.setPaintProperty('rv' + radar.i, 'raster-opacity', 0);
-    radar.i = i; if (map.getLayer('rv' + i)) map.setPaintProperty('rv' + i, 'raster-opacity', 0.75);
+    const n = radar.frames.length, next = (i + 1) % n;
+    for (let k = 0; k < n; k++) {
+      const id = 'rv' + k; if (!map.getLayer(id)) continue;
+      const vis = k === i || (radar.play && k === next);
+      map.setLayoutProperty(id, 'visibility', vis ? 'visible' : 'none');
+      map.setPaintProperty(id, 'raster-opacity', k === i ? radar.OPAC : 0);
+    }
+    radar.i = i;
     $('#radarSlider').value = i;
     const t = new Date(radar.frames[i].time * 1000);
     $('#radarTime').textContent = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (i === radar.frames.length - 1 ? ' (latest)' : '');
@@ -605,10 +639,10 @@ const radar = {
   toggle() {
     if (radar.play) { clearInterval(radar.play); radar.play = null; $('#radarPlayIcon').setAttribute('d', 'M7 5l12 7-12 7z'); return; }
     $('#radarPlayIcon').setAttribute('d', 'M6 5h4v14H6zM14 5h4v14h-4z');
-    radar.play = setInterval(() => radar.show((radar.i + 1) % radar.frames.length), 650);
+    radar.play = setInterval(() => radar.show((radar.i + 1) % radar.frames.length), 650); radar.show(radar.i);
   },
   clear() { for (let i = 0; i < 30; i++) { if (map.getLayer('rv' + i)) map.removeLayer('rv' + i); if (map.getSource('rv' + i)) map.removeSource('rv' + i); } },
-  stop() { if (radar.play) radar.toggle(); clearInterval(radar.timer); radar.clear(); $('#radarBar').hidden = true; }
+  stop() { if (radar.play) radar.toggle(); clearInterval(radar.timer); radar.clear(); $('#radarBar').hidden = true; mapKey.render(); }
 };
 
 /* ---------- traffic ---------- */
@@ -743,10 +777,13 @@ async function init() {
   $('#wxVar').value = state.wxVar; $('#soilVar').value = state.soilVar; $('#spaceOpacity').value = state.spaceOp; $('#ttKey').value = state.ttKey;
   const style = await buildStyle();
   $('#bootMsg').textContent = 'Drawing the Earth…';
-  map = new maplibregl.Map({ container: 'map', style, center: [8, 16], zoom: isMobile() ? 1.1 : 1.7, hash: true, maxPitch: 85, attributionControl: { compact: true }, canvasContextAttributes: { antialias: true } });
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+  // speed: no multisample antialiasing (costly with 3D terrain) and at most 2 screen pixels per map pixel (phones can be 3x)
+  map = new maplibregl.Map({ container: 'map', style, center: [8, 16], zoom: isMobile() ? 1.1 : 1.7, hash: true, maxPitch: 80, fadeDuration: 150,
+    pixelRatio: Math.min(devicePixelRatio || 1, 2), attributionControl: { compact: true } });
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: !isMobile() }), 'bottom-right');
   geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, showUserHeading: true, fitBoundsOptions: { maxZoom: 16 } });
   map.addControl(geo, 'bottom-right');
+  map.addControl(camera.control, 'bottom-right');
   geo.on('geolocate', e => { me = { lng: e.coords.longitude, lat: e.coords.latitude, acc: e.coords.accuracy }; });
   geo.on('error', () => toast('Location is off or not allowed. Turn on location for this site in your browser settings.'));
   scale = new maplibregl.ScaleControl({ unit: metric ? 'metric' : 'imperial' }); map.addControl(scale, 'bottom-left');
@@ -762,8 +799,9 @@ function setupLayers() {
   // history imagery sits just above the satellite base
   map.moveLayer('slot-hist', 'b-topo');
   // terrain sources
-  map.addSource('dem', { type: 'raster-dem', tiles: [TERR], encoding: 'terrarium', tileSize: 256, maxzoom: 15, attribution: 'Elevation: AWS Terrain Tiles (Mapzen)' });
-  map.addSource('demv', { type: 'raster-dem', tiles: [TERR], encoding: 'terrarium', tileSize: 256, maxzoom: 15 });
+  // zoom 14 elevation is about 10 m per pixel, as fine as the source data in most places; deeper zooms reuse it
+  map.addSource('dem', { type: 'raster-dem', tiles: [TERR], encoding: 'terrarium', tileSize: 256, maxzoom: 14, attribution: 'Elevation: AWS Terrain Tiles (Mapzen)' });
+  map.addSource('demv', { type: 'raster-dem', tiles: [TERR], encoding: 'terrarium', tileSize: 256, maxzoom: 14 });
   addLayer({ id: 'elev-color', type: 'color-relief', source: 'demv', layout: { visibility: 'none' }, paint: { 'color-relief-opacity': 0.55,
     'color-relief-color': ['interpolate', ['linear'], ['elevation'], -500, '#1b4f8f', 0, '#2f7d4a', 150, '#5f9e4f', 400, '#a9b966', 800, '#d4c482', 1500, '#b98b55', 2500, '#8e6a4c', 3500, '#9c948c', 4500, '#e9e9e9', 6000, '#ffffff'] } }, 'slot-space');
   addLayer({ id: 'hillshade', type: 'hillshade', source: 'demv', layout: { visibility: 'none' }, paint: { 'hillshade-exaggeration': 0.4, 'hillshade-shadow-color': '#1f2d3a', 'hillshade-highlight-color': '#fffdf5' } }, 'slot-space');
@@ -772,7 +810,7 @@ function setupLayers() {
   addRaster('soil', ISRIC(...soilArgs()), 18, 'Soil © ISRIC SoilGrids (CC-BY 4.0)', 0.7, 'slot-space');
   addRaster('sp-ndvi', GIBS('VIIRS_NOAA20_NDVI_8Day', 'default', 8, 'png'), 8, ATTR.nasa, 0.75, 'slot-space');
   addRaster('sp-soilm', GIBS('SMAP_L4_Analyzed_Surface_Soil_Moisture', 'default', 6, 'png'), 6, ATTR.nasa, 0.7, 'slot-space');
-  addRaster('sp-snow', GIBS('VIIRS_NOAA20_NDSI_Snow_Cover', 'default', 8, 'png'), 8, ATTR.nasa, 0.85, 'slot-space');
+  addRaster('sp-snow', GIBS('VIIRS_NOAA20_NDSI_Snow_Cover', yesterday(), 8, 'png'), 8, ATTR.nasa, 0.85, 'slot-space');
   addRaster('sp-seaice', GIBS('GHRSST_L4_MUR_Sea_Ice_Concentration', 'default', 7, 'png'), 7, ATTR.nasa, 0.85, 'slot-space');
   addRaster('sp-photo', GIBS('VIIRS_NOAA20_CorrectedReflectance_TrueColor', state.satDate, 9, 'jpg'), 9, ATTR.nasa, 0.9, 'slot-space');
   addRaster('sp-city', GIBS('VIIRS_Black_Marble', '2016-01-01', 8, 'png'), 8, ATTR.nasa, 0.9, 'slot-space');
@@ -832,11 +870,23 @@ function setupLayers() {
   dayNight.update(); setInterval(() => { if (state.on.daynight) dayNight.update(); }, 60000);
   setInterval(refreshLive, 10 * 60000);
   map.on('zoomend', () => { if (state.on.terrain) applyTerrain(); });
-  bindMap();
+  map.on('moveend', groundCheck);
+  bindMap(); camera.bind(); mapKey.bind(); mapKey.render();
   $$('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach(e => { e.classList.toggle('maplibregl-compact-show', false); e.open = false; });
   $('#boot').classList.add('gone'); setTimeout(() => $('#boot').remove(), 800);
   setStatus('Tap anywhere for address, weather and more');
   if (!location.hash && !reduceMotion) spin();
+}
+// After a fly-in on the globe with 3D terrain, MapLibre can stop with the camera still thinking the ground is at 0 m.
+// The camera then sits inside the mountain and the map draws nothing. A jump to the same spot makes it measure again.
+let groundFixedAt = '';
+function groundCheck() {
+  const t = map.terrain; if (!t || map.isMoving() || map.getZoom() < 8) return;
+  const c = map.getCenter(), key = `${c.lng.toFixed(5)},${c.lat.toFixed(5)},${map.getZoom().toFixed(2)}`;
+  if (key === groundFixedAt) return;
+  let g; try { g = t.getElevationForLngLatZoom(c, map.transform.tileZoom); } catch (e) { return; }
+  if (g == null || Math.abs((map.transform.elevation || 0) - g) < 30) return;
+  groundFixedAt = key; map.jumpTo({ center: c });
 }
 function blankPng() { const c = document.createElement('canvas'); c.width = c.height = 2; return c.toDataURL(); }
 function soilArgs() { return { wrb: ['wrb', 'MostProbable'], clay: ['clay', 'clay_0-5cm_mean'], sand: ['sand', 'sand_0-5cm_mean'], soc: ['soc', 'soc_0-5cm_mean'], phh2o: ['phh2o', 'phh2o_0-5cm_mean'] }[state.soilVar]; }
@@ -846,7 +896,7 @@ function refreshLive() {
   if (state.on.geo) ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(bump);
   if (state.on.nightlights) bump('sp-night');
   if (state.on.ndvi) bump('sp-ndvi');
-  if (state.on.snow) bump('sp-snow');
+  const sn = map.getSource('sp-snow'); if (sn && sn.tiles && !sn.tiles[0].includes(yesterday())) sn.setTiles([GIBS('VIIRS_NOAA20_NDSI_Snow_Cover', yesterday(), 8, 'png')]);
 }
 function spin() {
   let on = true, last = performance.now();
@@ -864,6 +914,9 @@ function toolState() {
   $('#layersBtn').setAttribute('aria-expanded', String(!$('#layers').hidden));
   $('#routeBtn').setAttribute('aria-expanded', String(!$('#route').hidden));
   $('#timeBtn').setAttribute('aria-expanded', String(!$('#time').hidden || timeTravel.active));
+  // the map key moves aside when a side panel opens
+  document.body.classList.toggle('rp', RIGHTP.some(p => !document.getElementById(p).hidden));
+  document.body.classList.toggle('lp', LEFTP.some(p => !document.getElementById(p).hidden));
   if (readout.active && readout.touch) readout.onCenter();
 }
 function openPanel(id) {
@@ -947,16 +1000,19 @@ function attachAC(input, list, onPick) {
 /* cinematic camera: arc over the globe, tilt down on arrival, optional slow orbit */
 const cine = { token: 0 };
 function viewPad() {
-  if (isMobile()) { const sheet = PANELS.some(p => !document.getElementById(p).hidden); return { top: 90, bottom: sheet ? Math.round(innerHeight * 0.58) : 90, left: 30, right: 30 }; }
+  if (isMobile()) {
+    const open = PANELS.map(p => document.getElementById(p)).filter(el => !el.hidden);
+    return { top: 90, bottom: !open.length ? 90 : open.every(el => el.classList.contains('peek')) ? 230 : Math.round(innerHeight * 0.58), left: 30, right: 30 };
+  }
   const left = ['info', 'route', 'measure'].some(p => !document.getElementById(p).hidden), right = ['layers', 'fc', 'time'].some(p => !document.getElementById(p).hidden);
   return { top: 120, bottom: 70, left: left ? 440 : 60, right: right ? 380 : 70 };
 }
 function padOffset() { const p = viewPad(); return [(p.left - p.right) / 2, (p.top - p.bottom) / 2]; }
 function flyCine(o, orbit) {
-  const tk = ++cine.token;
+  const tk = ++cine.token; camera.orbit(false);
   if (reduceMotion) { map.jumpTo({ center: o.center, zoom: o.zoom, pitch: o.pitch, bearing: o.bearing }); return; }
   map.flyTo({ center: o.center, zoom: o.zoom, pitch: o.pitch, bearing: o.bearing, offset: o.offset || [0, 0], speed: 0.75, curve: 1.55, essential: true });
-  if (orbit) map.once('moveend', () => { if (tk === cine.token) map.easeTo({ bearing: map.getBearing() + 80, duration: 28000, easing: t => t }); });
+  if (orbit) map.once('moveend', () => { if (tk === cine.token) camera.orbit(true, true); });
 }
 function goTo(it) {
   const b = it.extent ? [[it.extent[0], it.extent[3]], [it.extent[2], it.extent[1]]] : it.bbox ? [[+it.bbox[2], +it.bbox[0]], [+it.bbox[3], +it.bbox[1]]] : null;
@@ -1125,10 +1181,13 @@ async function volcCard(p) {
     ${d.summary ? `<div><dt>About</dt><dd>${esc(d.summary)}</dd></div>` : ''}</dl><div class="actions"><button type="button" class="chip primary" id="volc3d">View in 3D</button><a class="chip linkchip" href="${esc(d.url || 'https://volcano.si.edu/')}" target="_blank" rel="noopener">Smithsonian record</a></div>`;
   $('#volc3d').addEventListener('click', () => view3D([place.lng, place.lat], 12.5));
 }
+// fly in low over the place in 3D, then show the camera pad so the view can be turned, tilted and moved
 function view3D(ll, zoom = 14.5) {
   if (state.base !== 'satellite') setBase('satellite');
   if (!state.on.terrain) setToggle('terrain', true);
-  flyCine({ center: ll, zoom, pitch: 70, bearing: map.getBearing() - 35, offset: padOffset() }, true);
+  if (isMobile()) PANELS.forEach(p => { const el = document.getElementById(p); if (!el.hidden) el.classList.add('peek'); });
+  flyCine({ center: ll, zoom, pitch: 62, bearing: map.getBearing() - 35, offset: padOffset() }, true);
+  camera.pad(true);
 }
 const M3D = { pit: ['Open pit', '#ff8a1a'], dump: ['Waste dump', '#c0824a'], tailings: ['Tailings', '#39c0c0'], plant: ['Plant / mine buildings', '#ffd23f'], shaft: ['Shaft', '#ff3b30'], portal: ['Adit / portal', '#ff3b30'], old: ['Old workings', '#c879ff'] };
 async function mine3D(ll) {
@@ -1155,6 +1214,7 @@ async function mine3D(ll) {
     count[k] = (count[k] || 0) + 1;
   }
   map.getSource('m3d').setData({ type: 'FeatureCollection', features: feats });
+  m3dInfo.kinds = Object.keys(count); mapKey.render();
   const summary = Object.entries(count).map(([k, n]) => `${n} ${M3D[k][0].toLowerCase()}${n > 1 ? 's' : ''}`).join(', ');
   toast(summary ? 'Mapped in OpenStreetMap: ' + summary : 'No pits, dumps or shafts are mapped here in OpenStreetMap yet. The 3D satellite view still shows the site.', 7000);
 }
@@ -1162,7 +1222,8 @@ async function mine3D(ll) {
 /* ---------- forecast panel ---------- */
 let fcTab = 'hourly';
 function openForecast() {
-  if (!lastWx) return; openPanel('fc'); $('#fcName').textContent = $('#placeName').textContent; renderForecast();
+  if (!lastWx) { toast('The forecast has not loaded yet. Check your connection and try again in a moment.'); return; }
+  openPanel('fc'); $('#fcName').textContent = $('#placeName').textContent; renderForecast();
 }
 function renderForecast() {
   const d = lastWx; if (!d) return;
@@ -1373,6 +1434,210 @@ const measure = {
   }
 };
 
+/* ---------- camera tools: flat or 3D, rotate, tilt, move, zoom, orbit ---------- */
+const CAM_SVG = {
+  rotL: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 4.5V9H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  rotR: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.5 4.5V9H15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  pad: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
+};
+const camera = {
+  holdRaf: 0, orbiting: false, orbLeft: 0, orbTk: -1, btn3d: null, padBtn: null,
+  // a MapLibre control so the buttons sit with the compass and location buttons
+  control: {
+    onAdd() {
+      const g = document.createElement('div'); g.className = 'maplibregl-ctrl maplibregl-ctrl-group cam-ctl';
+      g.innerHTML = `<button type="button" class="cam3d" id="cam3d" title="Switch to 3D view" aria-label="Switch to 3D view">3D</button>
+        <button type="button" data-cam="rotL" title="Rotate left (hold to keep turning)" aria-label="Rotate left"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.rotL}</svg></button>
+        <button type="button" data-cam="rotR" title="Rotate right (hold to keep turning)" aria-label="Rotate right"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.rotR}</svg></button>
+        <button type="button" id="camPadBtn" title="Move, tilt, zoom and orbit" aria-label="More camera controls" aria-expanded="false" aria-controls="camPad"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.pad}</svg></button>`;
+      camera.el = g; return g;
+    },
+    onRemove() { if (camera.el) camera.el.remove(); }
+  },
+  bind() {
+    camera.btn3d = $('#cam3d'); camera.padBtn = $('#camPadBtn');
+    camera.btn3d.addEventListener('click', camera.toggle3D);
+    camera.padBtn.addEventListener('click', () => camera.pad(!!$('#camPad').hidden));
+    $('#camPadClose').addEventListener('click', () => { camera.pad(false); camera.padBtn.focus(); });
+    $$('[data-cam]').forEach(camera.press);
+    $('#camHint').textContent = readout.touch ? 'Hold a button to keep moving. With two fingers: twist to turn, slide up or down to tilt.'
+      : 'Hold a button to keep moving. Or right-drag the map to turn and tilt (Ctrl + drag on a trackpad); Shift + arrow keys work too.';
+    map.on('moveend', camera.sync); map.on('pitchend', camera.sync);
+    map.on('moveend', camera.orbitNext);
+    // any touch, click, scroll or key on the map itself stops an orbit and hands the camera back
+    const grab = () => { if (camera.orbiting) { cine.token++; camera.orbit(false); } };
+    ['pointerdown', 'wheel', 'touchstart', 'keydown'].forEach(ev => map.getCanvasContainer().addEventListener(ev, grab, { capture: true, passive: true }));
+    addEventListener('resize', () => { if (!$('#camPad').hidden) camera.place(); });
+    camera.sync();
+  },
+  sync() {
+    const b = camera.btn3d; if (!b) return; const flat = map.getPitch() < 5;
+    b.textContent = flat ? '3D' : '2D';
+    const l = flat ? 'Switch to 3D view' : 'Back to flat, north-up view'; b.title = l; b.setAttribute('aria-label', l);
+  },
+  toggle3D() {
+    cine.token++; camera.orbit(false);
+    if (map.getPitch() >= 5) { map.easeTo({ pitch: 0, bearing: 0, duration: reduceMotion ? 0 : 900 }); return; }
+    if (!state.on.terrain) setToggle('terrain', true);
+    map.easeTo({ pitch: 60, duration: reduceMotion ? 0 : 1000 });
+  },
+  // a tap makes one step; holding keeps the camera moving until the finger or mouse lets go
+  press(btn) {
+    const act = btn.dataset.cam; let timer = 0, held = false;
+    btn.addEventListener('pointerdown', e => {
+      if (e.button > 0) return; held = false; clearTimeout(timer);
+      if (act === 'orbit') return;
+      timer = setTimeout(() => { held = true; camera.hold(act); }, 250);
+    });
+    const end = () => { clearTimeout(timer); camera.release(); };
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, end));
+    btn.addEventListener('click', () => { if (held) { held = false; return; } camera.step(act); });
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+  },
+  stopOthers() { cine.token++; if (camera.orbiting) camera.orbit(false); },
+  step(act) {
+    if (act === 'orbit') { camera.orbit(!camera.orbiting); return; }
+    camera.stopOthers();
+    const d = reduceMotion ? 0 : 350, c = map.getContainer(), px = Math.min(c.clientWidth, c.clientHeight) * 0.3;
+    const pitch = v => Math.max(0, Math.min(80, map.getPitch() + v));
+    ({
+      rotL: () => map.easeTo({ bearing: map.getBearing() + 22.5, duration: d }),
+      rotR: () => map.easeTo({ bearing: map.getBearing() - 22.5, duration: d }),
+      tiltUp: () => { if (!state.on.terrain && map.getPitch() < 5) setToggle('terrain', true); map.easeTo({ pitch: pitch(15), duration: d }); },
+      tiltDown: () => map.easeTo({ pitch: pitch(-15), duration: d }),
+      up: () => map.panBy([0, -px], { duration: d }), down: () => map.panBy([0, px], { duration: d }),
+      left: () => map.panBy([-px, 0], { duration: d }), right: () => map.panBy([px, 0], { duration: d }),
+      zoomIn: () => map.zoomIn({ duration: d }), zoomOut: () => map.zoomOut({ duration: d })
+    })[act]();
+  },
+  hold(act) {
+    camera.stopOthers(); map.stop(); cancelAnimationFrame(camera.holdRaf);
+    if (act === 'tiltUp' && !state.on.terrain && map.getPitch() < 5) setToggle('terrain', true);
+    const c = map.getContainer(), v = Math.min(c.clientWidth, c.clientHeight) * 0.7;
+    let last = 0;
+    const f = t => {
+      if (!last) last = t;
+      const dt = Math.min(0.1, Math.max(0, (t - last) / 1000)); last = t;
+      const p = map.getPitch();
+      ({
+        rotL: () => map.jumpTo({ bearing: map.getBearing() + 60 * dt }), rotR: () => map.jumpTo({ bearing: map.getBearing() - 60 * dt }),
+        tiltUp: () => map.jumpTo({ pitch: Math.min(80, p + 35 * dt) }), tiltDown: () => map.jumpTo({ pitch: Math.max(0, p - 35 * dt) }),
+        up: () => map.panBy([0, -v * dt], { animate: false }), down: () => map.panBy([0, v * dt], { animate: false }),
+        left: () => map.panBy([-v * dt, 0], { animate: false }), right: () => map.panBy([v * dt, 0], { animate: false }),
+        zoomIn: () => map.jumpTo({ zoom: map.getZoom() + 1.3 * dt }), zoomOut: () => map.jumpTo({ zoom: map.getZoom() - 1.3 * dt })
+      })[act]();
+      camera.holdRaf = requestAnimationFrame(f);
+    };
+    camera.holdRaf = requestAnimationFrame(f);
+  },
+  release() { if (camera.holdRaf) { cancelAnimationFrame(camera.holdRaf); camera.holdRaf = 0; } },
+  // slow turn around the centre of the view; 'auto' turns a third of the way round after a fly-in, then stops
+  orbit(on, auto) {
+    camera.orbiting = !!on && !reduceMotion; const b = $('#camOrbit'); if (b) b.setAttribute('aria-pressed', String(camera.orbiting));
+    if (!camera.orbiting) { if (camera.orbStepping) { camera.orbStepping = false; map.stop(); } return; }
+    camera.orbLeft = auto ? 4 : Infinity; camera.orbTk = cine.token; camera.orbitStep();
+  },
+  orbitStep() {
+    if (!camera.orbiting || camera.orbTk !== cine.token || camera.orbLeft-- <= 0) { camera.orbiting = false; camera.orbStepping = false; const b = $('#camOrbit'); if (b) b.setAttribute('aria-pressed', 'false'); return; }
+    camera.orbStepping = true;
+    map.easeTo({ bearing: map.getBearing() - 30, duration: 5000, easing: t => t });
+  },
+  orbitNext(e) { if (camera.orbStepping && !(e && e.originalEvent)) { camera.orbStepping = false; requestAnimationFrame(camera.orbitStep); } },
+  pad(open) {
+    const p = $('#camPad'); p.hidden = !open; camera.padBtn.setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('pad-open', open);
+    if (open) { camera.place(); if (isMobile()) mapKey.setOpen(false); }
+  },
+  place() {
+    const r = camera.padBtn.getBoundingClientRect(), p = $('#camPad');
+    p.style.right = Math.round(innerWidth - r.left + 10) + 'px';
+    p.style.bottom = Math.max(8, Math.min(Math.round(innerHeight - r.bottom), innerHeight - p.offsetHeight - 8)) + 'px';
+  }
+};
+
+/* ---------- map key: what the colours mean, for every layer that is on ---------- */
+const kBar = (cols, labels) => `<div class="kbar" style="background:linear-gradient(90deg,${cols.join(',')})"></div><div class="klab">${labels.map(l => `<span>${esc(l)}</span>`).join('')}</div>`;
+const kChips = (items, cls = '') => `<ul class="kchips ${cls}">${items.map(([c, l, st]) => `<li><i style="background:${c};${st || ''}"></i>${esc(l)}</li>`).join('')}</ul>`;
+const kNote = t => `<p class="knote">${esc(t)}</p>`;
+const LANDCOVER = [['#218a21', 'Evergreen needleleaf forest'], ['#31cc31', 'Evergreen broadleaf forest'], ['#98cc31', 'Deciduous needleleaf forest'], ['#96fa96', 'Deciduous broadleaf forest'], ['#8dba8d', 'Mixed forest'], ['#ba8d8d', 'Closed shrubland'], ['#f5deb3', 'Open shrubland'], ['#daeb9d', 'Woody savanna'], ['#ffd500', 'Savanna'], ['#f0b967', 'Grassland'], ['#4783b5', 'Permanent wetland'], ['#faef73', 'Cropland'], ['#ff0000', 'Urban, built-up'], ['#999356', 'Cropland and natural mix'], ['#ffffff', 'Snow and ice'], ['#bfbfbd', 'Barren, desert'], ['#86cae3', 'Water']];
+const WRB = [['#f7991d', 'Acrisols'], ['#9b9d57', 'Albeluvisols'], ['#faf7c0', 'Alisols'], ['#ed3a33', 'Andosols'], ['#f7d8ac', 'Arenosols'], ['#ffee00', 'Calcisols'], ['#fecd67', 'Cambisols'], ['#e2c837', 'Chernozems'], ['#756a92', 'Cryosols'], ['#efe6bf', 'Durisols'], ['#f6872d', 'Ferralsols'], ['#01b0ef', 'Fluvisols'], ['#9291b9', 'Gleysols'], ['#fbf6a5', 'Gypsisols'], ['#8b898a', 'Histosols'], ['#c99580', 'Kastanozems'], ['#d5d6d8', 'Leptosols'], ['#f9bdbf', 'Lixisols'], ['#f48385', 'Luvisols'], ['#f7a082', 'Nitisols'], ['#ba6850', 'Phaeozems'], ['#f59354', 'Planosols'], ['#6f0e41', 'Plinthosols'], ['#0daf63', 'Podzols'], ['#ffe2ae', 'Regosols'], ['#ed3994', 'Solonchaks'], ['#f4cde2', 'Solonetz'], ['#40c1eb', 'Stagnosols'], ['#618f82', 'Umbrisols'], ['#9e567c', 'Vertisols']];
+const IR_COLS = ['#8c0d87', '#e566bc', '#9b9b9b', '#1a0000', '#cc0000', '#ff8000', '#ccff00', '#1aff00', '#00803a', '#000073', '#004c9d', '#00a6ce', '#00ffff', '#b5b5b5', '#a3a3a3', '#919191', '#7f7f7f', '#707070', '#5b5b5b', '#4b4b4b', '#393939', '#272727', '#151515', '#030303'];
+const CONTOUR_STEPS = { 7: [1000, 5000], 8: [500, 2000], 9: [250, 1000], 10: [200, 1000], 11: [100, 500], 12: [50, 250], 13: [25, 100], 14: [20, 100], 15: [10, 50] };
+const m3dInfo = { kinds: [] };
+const night = a => `linear-gradient(rgba(4,18,42,${a}),rgba(4,18,42,${a})),#6f8f63`;
+const tri = c => `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 9.5H1z" fill="${c}" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+const KEYS = {
+  wind: () => {
+    const n = k => metric ? k : Math.round(k / 1.609), u = metric ? 'km/h' : 'mph', b = WIND_COL.map(x => x[0]);
+    const labels = b.map((v, i) => i === 0 ? `under ${n(v)}` : i === b.length - 1 ? `over ${n(b[i - 1])}` : `${n(b[i - 1])}–${n(v)}`);
+    return { t: `Wind speed (${u})`, h: kChips(WIND_COL.map((x, i) => [x[1], labels[i]]), 'lines'), n: map.getZoom() > WIND_MAXZ ? 'Zoom out to see the moving streaks.' : 'Streaks pause while the map moves.' };
+  },
+  wxmap: () => {
+    const v = WXV[state.wxVar], st = v.stops, mid = st[Math.floor(st.length / 2)][0];
+    const when = wxData.times.length && wxData.idx() !== wxData.nowIdx() ? ' · ' + $('#wxTime').textContent : '';
+    return { t: `Weather map: ${v.name}${when}`, h: kBar(st.map(x => x[1]), [v.fmt(st[0][0]), v.fmt(mid), v.fmt(st[st.length - 1][0])]) };
+  },
+  radar: () => ({ t: 'Rain radar', h: kBar(['#9fe3ff', '#34a5ff', '#0a52d6', '#ffe24a', '#ff8a1f', '#e8261d', '#c41fc4'], ['Light', 'Heavy', 'Storm, hail']),
+    n: 'Each radar dot is about 1 km wide, so it looks soft up close. It fades as you zoom in.' }),
+  traffic: () => ({ t: 'Live traffic', h: kChips([['#36b84a', 'Flowing'], ['#f5a623', 'Slow'], ['#e8452c', 'Very slow'], ['#8b0d0d', 'Stopped or closed']], 'lines') }),
+  daynight: () => ({ t: 'Day & night', h: kChips([[night(0), 'Daylight'], [night(0.2), 'Twilight'], [night(0.37), 'Deep twilight'], [night(0.5), 'Night']]), n: 'Shown when zoomed out; it fades as you zoom in.' }),
+  geo: () => ({ t: 'Live satellite clouds', h: kBar(IR_COLS, [U.t(-92) + ' cold, high tops', U.t(57) + ' warm ground']),
+    n: 'Americas: true colour by day, lights at night. Asia-Pacific: infrared, where coloured clouds are the coldest and highest storm tops.' }),
+  terrain: () => { const ex = map.terrain ? map.terrain.exaggeration : terrainExag();
+    return { t: '3D terrain', h: kNote(ex > 1.01 ? `Heights are raised ×${ex.toFixed(1)} at this distance so hills stay readable. Zoom in past level 12 for true scale.` : 'Heights are at true scale.') }; },
+  contours: () => {
+    const z = Math.floor(map.getZoom()), s = CONTOUR_STEPS[Math.min(15, Math.max(7, z))], u = metric ? 'm' : 'ft';
+    return { t: 'Contour lines', h: z < 7 ? kNote('Zoom in closer to see them.') : kChips([['rgba(255,236,190,.9)', `every ${s[0].toLocaleString()} ${u}`, 'height:1.5px'], ['rgba(255,236,190,.9)', `thick: every ${s[1].toLocaleString()} ${u}`, 'height:3px']], 'lines') };
+  },
+  relief: () => ({ t: 'Elevation colours', h: kBar(['#2f7d4a 0%', '#5f9e4f 10%', '#a9b966 22%', '#d4c482 33%', '#b98b55 50%', '#8e6a4c 67%', '#9c948c 80%', '#e9e9e9 90%', '#ffffff 100%'], [U.h(0), U.h(800), U.h(2500), U.h(6000)]) }),
+  rivers: () => ({ t: 'Rivers & streams', h: kChips([['#29a3ff', 'River', 'height:4px'], ['#29a3ff', 'Stream', 'height:2px']], 'lines') }),
+  nightlights: () => ({ t: 'Night lights, last night', h: kBar(['#131313', '#6d6d6d', '#949494', '#b7b7b7', '#dbdbdb', '#fefefe'], ['Dark', 'Bright']), n: 'Moonlit clouds, fires and gas flares also glow.' }),
+  citylights: () => ({ t: 'City lights (2016)', h: kBar(['#05070d', '#3a2c12', '#a07a32', '#f3d58e', '#fffbe8'], ['No lights', 'Brightest cities']) }),
+  ndvi: () => ({ t: 'Vegetation health (NDVI)', h: kBar(['#f1eced', '#c8b5a6', '#9a6e59', '#96ba20', '#5da300', '#1d7501', '#001801'], ['Bare or dry', 'Some plants', 'Dense, green']) }),
+  soilm: () => ({ t: 'Soil moisture (top 5 cm)', h: kBar(['#ffaa00', '#ffe500', '#bede00', '#2a9400', '#00b770', '#00fdff', '#006bff', '#0000e6', '#00008c'], ['Dry 0%', '35%', 'Wet 70%']), n: 'Share of the soil that is water, by volume.' }),
+  snow: () => ({ t: 'Snow cover', h: kBar(['#f0f081', '#f0d281', '#f0b480', '#f09680', '#f08081', '#ff0000'], ['A little', 'Half', 'Full']), n: 'Blank where clouds hid the ground.' }),
+  seaice: () => ({ t: 'Sea ice', h: kBar(['#a300a3', '#bf00ff', '#2a00ff', '#0084ff', '#00f1d4', '#00bd39', '#62cb00', '#f8fd00', '#ff6300', '#ff4444', '#ffffff'], ['Thin, broken', '50%', 'Solid 100%']) }),
+  landcover: () => ({ t: 'Land cover (2024)', h: kChips(LANDCOVER) }),
+  mines: () => {
+    const D = mines.data, groups = D ? D.groups : Object.keys(GROUP_COL);
+    return { t: 'Mines & minerals', h: kChips(groups.map(g => [GROUP_COL[g] || '#8a8a8a', g])) +
+      kChips([['transparent', 'Active', 'border-radius:50%;box-shadow:inset 0 0 0 2px #fff'], ['transparent', 'Closed or idle', 'border-radius:50%;box-shadow:inset 0 0 0 2px #1a1a1a,0 0 0 1px #777'], ['transparent', 'Being developed', 'border-radius:50%;box-shadow:inset 0 0 0 2px #4fc1c6'], ['#c9a227', 'Group of sites, tap to open', 'border-radius:50%']], 'rings'),
+      n: 'Fill colour is the main mineral; the ring is the status.' };
+  },
+  volcanoes: () => ({ t: 'Volcanoes', h: `<ul class="kchips">${Object.values(VSTAT).map(([l, c]) => `<li>${tri(c)}${esc(l)}</li>`).join('')}</ul>` }),
+  soil: () => {
+    const v = state.soilVar;
+    if (v === 'wrb') return { t: 'Soil type (WRB)', h: kChips(WRB, 'three'), n: 'Tap the map for the soil at a spot.' };
+    if (v === 'clay' || v === 'sand') return { t: v === 'clay' ? 'Clay in topsoil' : 'Sand in topsoil', h: kBar(['#f2dac1', '#dcae80', '#c5894d', '#9f6832', '#764615'], ['0%', '40%', '80%']) };
+    if (v === 'soc') return { t: 'Organic carbon in topsoil', h: kBar(['#fbf9f9', '#dbceca', '#b69d95', '#926b60', '#724032'], ['None', '30 g/kg', '450 g/kg']), n: 'The scale is uneven: most farmland is in the lighter half.' };
+    return { t: 'Soil pH', h: kBar(['#f0f63d', '#e0e41b', '#a5db36', '#54b93a', '#36ad31', '#2c9840', '#34b07a', '#1bc1c7', '#0fccd9'], ['3.5 acid', '7 neutral', '9 alkaline']) };
+  },
+  m3d: () => ({ t: 'Mine features (OpenStreetMap)', h: kChips(Object.entries(M3D).filter(([k]) => m3dInfo.kinds.includes(k)).map(([, [l, c]]) => [c, l])) + '<button type="button" class="chip kclear" data-kclear>Hide mine features</button>' })
+};
+const mapKey = {
+  open: LS.get('keyOpen', !isMobile()), html: '',
+  render() {
+    const box = $('#mapKey'); if (!box || !map) return;
+    const items = DEFS.filter(d => state.on[d.id] && KEYS[d.id]).map(d => KEYS[d.id]());
+    if (m3dInfo.kinds.length) items.push(KEYS.m3d());
+    box.hidden = !items.length; if (!items.length) { mapKey.html = ''; return; }
+    const html = items.map(k => `<div class="ke"><b>${esc(k.t)}</b>${k.h}${k.n ? kNote(k.n) : ''}</div>`).join('');
+    $('#mapKeyN').textContent = items.length;
+    if (html !== mapKey.html) { mapKey.html = html; $('#mapKeyBody').innerHTML = html; }
+    mapKey.setOpen(mapKey.open, true);
+  },
+  setOpen(v, quiet) {
+    mapKey.open = !!v; if (!quiet) LS.set('keyOpen', mapKey.open);
+    $('#mapKey').classList.toggle('open', mapKey.open); $('#mapKeyHead').setAttribute('aria-expanded', String(mapKey.open));
+    if (mapKey.open && isMobile() && !quiet && !$('#camPad').hidden) camera.pad(false);
+  },
+  bind() {
+    $('#mapKeyHead').addEventListener('click', () => mapKey.setOpen(!mapKey.open));
+    $('#mapKeyBody').addEventListener('click', e => { if (e.target.closest('[data-kclear]')) { map.getSource('m3d').setData({ type: 'FeatureCollection', features: [] }); m3dInfo.kinds = []; mapKey.render(); } });
+    map.on('zoomend', mapKey.render);
+  }
+};
+
 /* ---------- map interaction ---------- */
 function bindMap() {
   map.on('movestart', e => { if (e.originalEvent) cine.token++; });
@@ -1431,7 +1696,7 @@ function bindUI() {
   $('#unitsBtn').addEventListener('click', () => {
     metric = !metric; LS.set('metric', metric); unitsLabel(); if (scale) scale.setUnit(metric ? 'metric' : 'imperial');
     if (lastWx && !$('#info').hidden) renderWeather(lastWx); if (!$('#fc').hidden) renderForecast();
-    wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw();
+    wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw(); mapKey.render();
     if (map.getSource('contours')) { map.getSource('contours').setTiles([contourUrl()]); map.setLayoutProperty('contour-labels', 'text-field', ['concat', ['number-format', ['get', 'ele'], {}], metric ? ' m' : ' ft']); }
   });
   $('#radarPlay').addEventListener('click', radar.toggle);
@@ -1439,7 +1704,7 @@ function bindUI() {
   $('#wxVar').addEventListener('change', e => { state.wxVar = e.target.value; LS.set('wxVar', state.wxVar); wxData.emit(); });
   $('#wxPlay').addEventListener('click', timeBar.toggle);
   $('#wxSlider').addEventListener('input', e => timeBar.set(+e.target.value));
-  $('#soilVar').addEventListener('change', e => { state.soilVar = e.target.value; LS.set('soilVar', state.soilVar); const s = map.getSource('soil'); if (s) s.setTiles([ISRIC(...soilArgs())]); });
+  $('#soilVar').addEventListener('change', e => { state.soilVar = e.target.value; LS.set('soilVar', state.soilVar); const s = map.getSource('soil'); if (s) s.setTiles([ISRIC(...soilArgs())]); mapKey.render(); });
   $('#mineGroup').addEventListener('change', e => { mines.group = e.target.value; mines.apply(); });
   $('#satDate').addEventListener('change', e => { state.satDate = e.target.value; const s = map.getSource('sp-photo'); if (s) s.setTiles([GIBS('VIIRS_NOAA20_CorrectedReflectance_TrueColor', state.satDate, 9, 'jpg')]); });
   $('#spaceOpacity').addEventListener('input', e => { state.spaceOp = +e.target.value; LS.set('spaceOp', state.spaceOp); applySpaceOpacity(); });
@@ -1449,7 +1714,11 @@ function bindUI() {
     if (state.ttKey) setToggle('traffic', true); else setToggle('traffic', false);
     if (rt.routes.length) computeRoute(true);
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const open = PANELS.filter(p => !document.getElementById(p).hidden); if (open.length) closePanel(open[open.length - 1]); } });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const open = PANELS.filter(p => !document.getElementById(p).hidden);
+    if (open.length) closePanel(open[open.length - 1]); else if (!$('#camPad').hidden) camera.pad(false);
+  });
   const tick = () => { const n = new Date(); $('#clock').textContent = n.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' local · ' + String(n.getUTCHours()).padStart(2, '0') + ':' + String(n.getUTCMinutes()).padStart(2, '0') + ' UTC'; };
   tick(); setInterval(tick, 30000);
 }

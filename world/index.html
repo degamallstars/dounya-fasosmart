@@ -202,8 +202,32 @@
     <input id="radarSlider" type="range" min="0" max="0" value="0" aria-label="Radar time">
     <span id="radarTime" class="nowrap">--:--</span>
   </div>
-  <div id="legend" class="legend" hidden><span id="legLo">-20°</span><i></i><span id="legHi">40°</span></div>
   <div class="status"><span id="clock" class="nowrap"></span><span id="statusMsg"></span></div>
+</div>
+
+<section id="mapKey" class="mapkey" aria-label="Map key" hidden>
+  <button id="mapKeyHead" class="mk-head" type="button" aria-expanded="true" aria-controls="mapKeyBody">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="5" height="5" rx="1.2" fill="currentColor"/><rect x="3.5" y="15" width="5" height="5" rx="1.2" fill="currentColor" opacity=".6"/><path d="M11.5 6.5h9M11.5 17.5h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>Map key</span><span id="mapKeyN" class="mk-n"></span>
+    <svg class="mk-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <div id="mapKeyBody" class="mk-body"></div>
+</section>
+
+<div id="camPad" class="campad" role="group" aria-label="Camera controls" hidden>
+  <div class="campad-head"><b>Camera</b><button type="button" class="icon-btn" id="camPadClose" aria-label="Close camera controls">&times;</button></div>
+  <div class="campad-grid">
+    <button type="button" data-cam="tiltUp" aria-label="Tilt up, more 3D" title="Tilt up (more 3D)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21h16l-3.5-7.5h-9z" fill="currentColor" opacity=".35"/><path d="M4 21h16l-3.5-7.5h-9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10.5V3M9 6l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="up" aria-label="Move forward" title="Move forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="zoomIn" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    <button type="button" data-cam="left" aria-label="Move left" title="Move left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="orbit" id="camOrbit" aria-pressed="false" aria-label="Orbit around the centre" title="Orbit around the centre"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.3" fill="currentColor"/><path d="M19.5 9.2C18.4 6.8 15.4 5 12 5 7.6 5 4 8.1 4 12s3.6 7 8 7c3.4 0 6.3-1.9 7.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M20 4.5v4.8h-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="right" aria-label="Move right" title="Move right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="tiltDown" aria-label="Tilt down, flatter" title="Tilt down (flatter)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="14" width="16" height="6.5" rx="1" fill="currentColor" opacity=".35"/><rect x="4" y="14" width="16" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v7.5M9 7.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="down" aria-label="Move back" title="Move back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button type="button" data-cam="zoomOut" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+  </div>
+  <p class="campad-hint" id="camHint"></p>
 </div>
 
 <div id="toast" class="toast" role="status" hidden></div>

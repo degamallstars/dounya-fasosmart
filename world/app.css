@@ -215,7 +215,7 @@ h3{font-size:13px;font-weight:600;color:var(--mute);margin:16px 0 8px}
 #windCanvas{position:fixed;inset:0;z-index:2;pointer-events:none}
 .wx-bar #wxTime{min-width:8.5em;text-align:right;font-weight:600;font-size:14px}
 .radar-bar #radarTime{font-size:14px}
-.readout{position:fixed;z-index:5;pointer-events:none;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:12px;padding:6px 10px;font-size:13px;line-height:1.35;box-shadow:var(--shadow);white-space:nowrap}
+.readout{position:fixed;z-index:4;pointer-events:none;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:12px;padding:6px 10px;font-size:13px;line-height:1.35;box-shadow:var(--shadow);white-space:nowrap}
 .readout b{font-size:16px;font-weight:800}
 .ro-mute{color:var(--mute)}
 .ro-wind{display:inline-flex;align-items:center;gap:3px}
@@ -223,7 +223,56 @@ h3{font-size:13px;font-weight:600;color:var(--mute);margin:16px 0 8px}
 .reticle{position:fixed;z-index:3;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;pointer-events:none;border:2px solid rgba(255,255,255,.9);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.35)}
 .reticle::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#fff}
 
+/* camera buttons (with the compass) and the pop-out camera pad */
+.cam-ctl button{color:var(--ink);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.cam-ctl button svg{width:20px;height:20px;display:block;margin:auto}
+.cam-ctl .cam3d{font:800 13px/1 Figtree,system-ui,sans-serif;letter-spacing:.02em}
+.cam-ctl button[aria-expanded=true]{background:var(--acc-soft)!important;color:#fff}
+.campad{position:fixed;z-index:5;width:188px;padding:8px 10px 10px;background:var(--panel);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.campad-head{display:flex;align-items:center;justify-content:space-between;margin:-2px -4px 4px 2px;font-size:13px}
+.campad-head .icon-btn{width:36px;height:36px;font-size:22px}
+.campad-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.campad-grid button{height:48px;border-radius:12px;border:1px solid var(--line);background:var(--chip);display:grid;place-items:center;cursor:pointer;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.campad-grid button:hover{background:rgba(230,237,245,.13)}
+.campad-grid button:active{background:var(--acc-soft);border-color:var(--acc)}
+.campad-grid button[aria-pressed=true]{background:var(--acc-soft);border-color:var(--acc)}
+.campad-grid svg{width:22px;height:22px}
+.campad-hint{margin:8px 2px 0;font-size:12px;line-height:1.35;color:var(--mute)}
+
+/* map key: what the colours mean for each layer that is on */
+.mapkey{position:fixed;z-index:4;top:calc(12px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px));width:276px;max-height:max(150px,calc(100% - 440px));display:flex;flex-direction:column;background:var(--panel);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+body.rp .mapkey{right:calc(364px + env(safe-area-inset-right,0px));max-height:calc(100% - 180px)}
+/* not enough width beside the layers panel: drop below the tool buttons, and step aside if a left card is open too */
+@media (min-width:641px) and (max-width:1080px){body.rp .mapkey{top:calc(124px + env(safe-area-inset-top,0px));max-height:calc(100% - 300px)}body.rp.lp .mapkey{display:none}}
+.mapkey:not(.open){width:auto}
+.mapkey.open{z-index:5}
+.mk-head{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:0 12px;border:0;background:transparent;font-weight:700;font-size:14px;cursor:pointer;border-radius:16px;flex:none}
+.mk-head svg{width:18px;height:18px;flex:none}
+.mk-head .mk-chev{margin-left:auto;transition:transform .2s}
+.mapkey:not(.open) .mk-chev{transform:rotate(180deg)}
+.mk-n{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--acc-soft);font-size:12px;display:grid;place-items:center}
+.mk-body{overflow:auto;overscroll-behavior:contain;padding:2px 12px 12px;display:grid;gap:14px;min-height:0}
+.mapkey:not(.open) .mk-body{display:none}
+.ke>b{display:block;font-size:13px;font-weight:700;margin-bottom:6px}
+.kbar{height:10px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.klab{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:12px;color:var(--mute)}
+.klab span:last-child{text-align:right}
+.kchips{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;font-size:12px;line-height:1.25}
+.kchips+.kchips{margin-top:8px}
+.kchips.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kchips li{display:flex;align-items:center;gap:6px}
+.kchips i{width:12px;height:12px;flex:none;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.kchips svg{width:13px;height:13px;flex:none}
+.kchips.lines i{width:18px;height:3px;border-radius:2px;box-shadow:none}
+.kchips.rings i{width:13px;height:13px}
+.knote{margin:6px 0 0;font-size:12px;line-height:1.35;color:var(--mute)}
+.kclear{margin-top:8px;height:34px;font-size:13px}
+
 @media (max-width:640px){
+  .mapkey,body.rp .mapkey{top:auto;right:auto;left:50%;transform:translateX(-50%);bottom:calc(36px + env(safe-area-inset-bottom,0px));width:calc(100vw - 136px);max-height:46%}
+  .mapkey:not(.open){width:auto}
+  .mk-head{min-height:40px}
+  .kchips.three{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tool span{display:none}
   .tool{width:44px;height:44px;padding:0;justify-content:center}
   #unitsBtn{width:auto;padding:0 12px}
@@ -239,7 +288,6 @@ h3{font-size:13px;font-weight:600;color:var(--mute);margin:16px 0 8px}
   .grab{display:block;width:44px;height:5px;border-radius:3px;background:var(--line);margin:-4px auto 8px;cursor:pointer}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .bottom{bottom:auto;top:calc(72px + env(safe-area-inset-top,0px));width:calc(100vw - 24px)}
-  .legend i{width:110px}
   .status{display:none}
   .maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale{display:none}
 }

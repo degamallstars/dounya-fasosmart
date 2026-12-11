@@ -262,7 +262,8 @@ const wxGrid = {
     let w, e, s, n;
     if (map.getZoom() < 2.6) { w = -180; e = 180; s = -65; n = 75; }
     else { const b = map.getBounds(); w = Math.max(-180, b.getWest()); e = Math.min(180, b.getEast()); s = Math.max(-80, b.getSouth()); n = Math.min(82, b.getNorth()); if (e - w < 0.02 || n - s < 0.02) return; }
-    const cols = isMobile() ? 6 : 8, rows = isMobile() ? 7 : 6;
+    const z = map.getZoom(), m = isMobile();
+    const [cols, rows] = z >= 12 ? [3, 3] : z >= 9 ? (m ? [3, 4] : [5, 4]) : (m ? [5, 6] : [8, 6]);
     const key = [w, e, s, n].map(v => v.toFixed(2)).join() + cols;
     if (!force && key === wxGrid.key) { wxGrid.draw(); return; }
     wxGrid.key = key;
@@ -484,6 +485,7 @@ async function init() {
   geo.on('geolocate', e => { me = { lng: e.coords.longitude, lat: e.coords.latitude, acc: e.coords.accuracy }; });
   geo.on('error', () => toast('Location is off or not allowed. Turn on location for this site in your browser settings.'));
   scale = new maplibregl.ScaleControl({ unit: metric ? 'metric' : 'imperial' }); map.addControl(scale, 'bottom-left');
+  map.on('styleimagemissing', e => { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
   map.on('load', setupLayers); window.worldMap = map;
   map.on('error', e => { if (e && e.error && !/tile|Failed to fetch|AbortError|404/i.test(String(e.error.message))) console.warn(e.error); });
 }
@@ -637,9 +639,10 @@ function photonAddress(p) {
 }
 function attachAC(input, list, onPick) {
   let items = [], sel = -1, seq = 0;
-  const hide = () => { list.hidden = true; sel = -1; };
+  const hide = () => { if (list.dataset.owner === input.id) list.hidden = true; sel = -1; };
   const render = () => {
     if (!items.length) { hide(); return; }
+    list.dataset.owner = input.id;
     list.innerHTML = items.map((it, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}"><b>${esc(it.title)}</b><small>${esc([it.kind, it.sub].filter(Boolean).join(' · '))}</small></li>`).join('');
     list.hidden = false;
   };
@@ -670,8 +673,9 @@ function attachAC(input, list, onPick) {
       } catch (err) { toast('Search is unavailable right now.'); }
     } else if (e.key === 'Escape') hide();
   });
-  list.addEventListener('pointerdown', e => { const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); pick(items[+li.dataset.i]); } });
-  function pick(it) { hide(); onPick(it); }
+  list.addEventListener('mousedown', e => e.preventDefault());
+  list.addEventListener('click', e => { if (list.dataset.owner !== input.id) return; const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); e.stopPropagation(); pick(items[+li.dataset.i]); } });
+  function pick(it) { hide(); if (it) onPick(it); }
 }
 function goTo(it) {
   if (it.extent) map.fitBounds([[it.extent[0], it.extent[3]], [it.extent[2], it.extent[1]]], { padding: 60, maxZoom: 16, duration: 2500 });
@@ -939,6 +943,36 @@ async function routeValhalla(a, b) {
     return { coords, dist: t.summary.length * 1000, time: t.summary.time, delay: null, steps, src: 'valhalla' };
   });
 }
+const HEAD = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+function osrmText(st) {
+  const m = st.maneuver, t = m.type, mod = m.modifier || '', name = st.name || st.ref || '', onto = name ? ` onto ${name}` : '';
+  switch (t) {
+    case 'depart': return `Head ${HEAD[Math.round((m.bearing_after || 0) / 45) % 8]}${name ? ' on ' + name : ''}`;
+    case 'arrive': return 'Arrive at your destination' + (mod === 'left' || mod === 'right' ? `, on the ${mod}` : '');
+    case 'roundabout': case 'rotary': return `At the roundabout, take exit ${m.exit || 1}${onto}`;
+    case 'exit roundabout': case 'exit rotary': return `Leave the roundabout${onto}`;
+    case 'merge': return `Merge${mod && mod !== 'straight' ? ' ' + mod : ''}${onto}`;
+    case 'on ramp': return `Take the ramp${mod && mod !== 'straight' ? ' on the ' + mod.replace('slight ', '') : ''}${onto}`;
+    case 'off ramp': return `Take the exit${mod && mod !== 'straight' ? ' on the ' + mod.replace('slight ', '') : ''}${onto}`;
+    case 'fork': return `Keep ${mod.includes('left') ? 'left' : mod.includes('right') ? 'right' : 'straight'} at the fork${onto}`;
+    case 'end of road': return `At the end of the road, turn ${mod.replace('slight ', '')}${onto}`;
+    case 'new name': case 'continue': case 'notification': return !mod || mod === 'straight' ? `Continue${name ? ' on ' + name : ''}` : mod === 'uturn' ? 'Make a U-turn' : `Continue ${mod}${onto}`;
+    default: return mod === 'straight' || !mod ? `Go straight${onto}` : mod === 'uturn' ? 'Make a U-turn' : `Turn ${mod}${onto}`;
+  }
+}
+async function routeOSRM(a, b) {
+  const d = await getJSON(`https://router.project-osrm.org/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`, { timeout: 20000 });
+  if (d.code !== 'Ok' || !d.routes || !d.routes.length) throw new Error(d.code || 'no route');
+  return d.routes.map(r => {
+    const coords = r.geometry.coordinates, steps = []; let k = 0;
+    for (const leg of r.legs) for (const st of leg.steps) {
+      const [x, y] = st.maneuver.location; let best = Infinity, bi = k;
+      for (let i = k; i < coords.length; i++) { const dd = Math.abs(coords[i][0] - x) + Math.abs(coords[i][1] - y); if (dd < best) { best = dd; bi = i; if (dd < 1e-6) break; } }
+      k = bi; steps.push({ text: osrmText(st), dist: st.distance, idx: bi });
+    }
+    return { coords, dist: r.distance, time: r.duration, delay: null, steps, src: 'osrm' };
+  });
+}
 async function routeTomTom(a, b) {
   const tm = { auto: 'car', bicycle: 'bicycle', pedestrian: 'pedestrian' }[rt.mode];
   const d = await getJSON(`https://api.tomtom.com/routing/1/calculateRoute/${a.lat},${a.lng}:${b.lat},${b.lng}/json?key=${encodeURIComponent(state.ttKey)}&traffic=true&travelMode=${tm}&maxAlternatives=2&instructionsType=text&language=${routeLang() === 'en-US' ? 'en-GB' : routeLang()}&computeTravelTimeFor=all&sectionType=traffic`, { timeout: 25000 });
@@ -953,9 +987,12 @@ async function routeTomTom(a, b) {
 async function computeRoute(keepView) {
   if (!rt.from || !rt.to) return;
   const my = ++rt.seq; $('#routeHint').textContent = 'Finding the best route…';
+  const tries = [];
+  if (state.ttKey) tries.push(routeTomTom);
+  if (rt.mode === 'auto') tries.push(routeOSRM);
+  tries.push(routeValhalla);
   let routes = null;
-  try { routes = state.ttKey ? await routeTomTom(rt.from, rt.to) : await routeValhalla(rt.from, rt.to); }
-  catch (e) { try { routes = await routeValhalla(rt.from, rt.to); } catch (e2) { routes = null; } }
+  for (const f of tries) { try { routes = await f(rt.from, rt.to); if (routes && routes.length) break; } catch (e) { routes = null; } }
   if (my !== rt.seq) return;
   if (!routes || !routes.length) { $('#routeHint').textContent = 'No route found between these places for this travel mode.'; $('#routeOut').hidden = true; return; }
   routes.forEach(r => { r.cum = [0]; for (let i = 1; i < r.coords.length; i++) r.cum.push(r.cum[i - 1] + hav(r.coords[i - 1], r.coords[i])); });

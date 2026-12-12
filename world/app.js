@@ -1,9 +1,9 @@
 /* Dounya Explorer: globe, maps, terrain, live weather, space layers, mines, volcanoes,
-   search, directions with GPS navigation, time travel, forecasts, living 3D city and flight mode.
+   search, directions with GPS navigation, time travel, forecasts, real 3D relief and flight mode.
    In English and French. */
 {
 'use strict';
-const V = '20261213'; // version tag on the site's own files, so a new release is never mixed with cached old files
+const V = '20261214'; // version tag on the site's own files, so a new release is never mixed with cached old files
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -28,7 +28,11 @@ async function getText(url, timeout = 15000) {
 let toastT;
 function toast(msg, ms = 3800) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms); }
 let statusNow = '';
-const setStatus = m => { statusNow = m || ''; $('#statusMsg').textContent = statusNow; };
+let statusT;
+const setStatus = (m, ms) => {
+  statusNow = m || ''; const el = $('#statusMsg'); el.textContent = statusNow; el.parentElement.hidden = !statusNow;
+  clearTimeout(statusT); if (statusNow && ms) statusT = setTimeout(() => setStatus(''), ms);
+};
 const RAD = Math.PI / 180;
 
 /* ---------- language: English or French ----------
@@ -170,10 +174,12 @@ const QS = new URLSearchParams(location.search);
 const linked = { base: BASES[QS.get('b')] ? QS.get('b') : null, on: QS.get('l') != null ? QS.get('l').split('.').filter(Boolean) : null, place: QS.get('p'), tour: QS.get('tour'), hash: location.hash.length > 1 };
 if (QS.get('lang')) LS.set('lang', LANG);
 if (location.search) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {} }
+// a new release starts every visitor on the new, simpler set of layers
+if (LS.get('rev', 0) < 2) { try { ['on', 'keyOpen', 'cityMove', 'cityShadows'].forEach(k => localStorage.removeItem('wx.' + k)); } catch (e) {} LS.set('rev', 2); }
+const DEFAULT_ON = { globe: true, labels: true, daynight: true, wind: !LITE, readout: true };
 const state = {
   base: linked.base || LS.get('base', 'satellite'),
-  on: linked.on ? Object.fromEntries(linked.on.map(k => [k, true])) : Object.assign({ globe: true, buildings: true, city: true, labels: true, daynight: true, wind: !LITE, readout: true }, LS.get('on', {})),
-  cityMove: LS.get('cityMove', true), cityShadows: LS.get('cityShadows', !LITE && !matchMedia('(max-width:640px)').matches),
+  on: linked.on ? Object.fromEntries(linked.on.map(k => [k, true])) : Object.assign({}, DEFAULT_ON, LS.get('on', {})),
   wxVar: LS.get('wxVar', 'temp'), soilVar: LS.get('soilVar', 'wrb'), ttKey: LS.get('tomtom', ''),
   satDate: yesterday(), spaceOp: LS.get('spaceOp', 85)
 };
@@ -210,10 +216,23 @@ async function buildStyle() {
   });
   // the first picture drawn is already the chosen base map, so nothing is downloaded only to be hidden again
   const vis = v => v ? 'visible' : 'none', b = state.base;
-  for (const l of vecLayers) { l.layout = Object.assign({}, l.layout, { visibility: vis(layerVis(l)) }); }
+  for (const l of vecLayers) {
+    l.layout = Object.assign({}, l.layout, { visibility: vis(layerVis(l)) });
+    if (l.type === 'line' && l['source-layer'] === 'transportation') { if (!roadOp.has(l.id)) roadOp.set(l.id, l.paint ? l.paint['line-opacity'] : undefined); l.paint = Object.assign({}, l.paint, { 'line-opacity': roadPaint(l.id, b === 'satellite') }); }
+  }
   if (!HAS_VECTOR) s.layers[1].layout.visibility = vis(b === 'map');
+  // mountain peaks with their names and heights, drawn under the place names
+  if (HAS_VECTOR && s.sources.openmaptiles) {
+    const pk = { id: 'peaks', type: 'symbol', source: 'openmaptiles', 'source-layer': 'mountain_peak', minzoom: 7,
+      filter: ['all', ['has', 'name'], ['match', ['get', 'class'], ['peak', 'volcano'], true, false]],
+      layout: { visibility: vis(layerVis({ id: 'peaks', type: 'symbol' })), 'icon-image': 'peak-tri', 'text-field': peakText(), 'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 7, 10.5, 12, 12.5], 'text-anchor': 'top', 'text-offset': [0, 0.6], 'text-max-width': 8, 'symbol-sort-key': ['coalesce', ['get', 'rank'], 9] },
+      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(12,22,34,.9)', 'text-halo-width': 1.5 } };
+    const at = s.layers.findIndex(l => l['source-layer'] === 'place');
+    s.layers.splice(at < 0 ? s.layers.length : at, 0, pk); vecLayers.push(pk);
+  }
   // place names in French where the map has them
-  if (FR) for (const l of vecLayers) { const f = l.layout['text-field']; if (Array.isArray(f) && JSON.stringify(f).includes('name')) l.layout['text-field'] = ['case', ['has', 'name:fr'], ['get', 'name:fr'], f]; }
+  if (FR) for (const l of vecLayers) { const f = l.layout['text-field']; if (l.id !== 'peaks' && Array.isArray(f) && JSON.stringify(f).includes('name')) l.layout['text-field'] = ['case', ['has', 'name:fr'], ['get', 'name:fr'], f]; }
   s.layers.splice(1, 0,
     { id: 'b-sat', type: 'raster', source: 'sat', layout: { visibility: vis(b === 'satellite') } },
     { id: 'b-topo', type: 'raster', source: 'topo', layout: { visibility: vis(b === 'topo') } },
@@ -223,7 +242,23 @@ async function buildStyle() {
     'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] };
   return s;
 }
+const peakText = () => ['format', FR ? ['coalesce', ['get', 'name:fr'], ['get', 'name']] : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']], {},
+  '\n', {}, ['case', ['has', 'ele'], metric ? ['concat', ['number-format', ['get', 'ele'], {}], ' m'] : ['concat', ['number-format', ['coalesce', ['get', 'ele_ft'], ['*', ['get', 'ele'], 3.28084]], { 'max-fraction-digits': 0 }], ' ft'], ''], { 'font-scale': 0.88 }];
+function peakIcon() {
+  const c = document.createElement('canvas'); c.width = c.height = 28; const x = c.getContext('2d');
+  x.beginPath(); x.moveTo(14, 5); x.lineTo(24, 22); x.lineTo(4, 22); x.closePath(); x.fillStyle = '#ffffff'; x.fill(); x.lineWidth = 2.5; x.strokeStyle = 'rgba(12,22,34,.9)'; x.stroke();
+  return x.getImageData(0, 0, 28, 28);
+}
 // which street-map layers show on each base map: all on the map, only lines and names over the satellite view
+// Over the satellite photo, roads and railways are drawn half see-through, so the ground stays the star.
+// (In 3D they are laid on the relief and look wider up close.)
+const ROAD_OP = 0.5, roadOp = new Map();
+function roadPaint(id, sat) {
+  const o = roadOp.get(id);
+  if (!sat) return o == null ? 1 : o;
+  if (Array.isArray(o)) return o[0] === 'interpolate' ? o.map((v, i) => i >= 3 && i % 2 === 0 && typeof v === 'number' ? v * ROAD_OP : v) : ROAD_OP;
+  return (o == null ? 1 : o) * ROAD_OP;
+}
 function layerVis(l) {
   const b = state.base;
   if (l.id === 'building-3d') return !!state.on.buildings;
@@ -243,7 +278,7 @@ function applyBase() {
   setVis('b-sat', b === 'satellite'); setVis('b-topo', b === 'topo'); setVis('b-dark', b === 'dark');
   if (BG_ID && map.getLayer(BG_ID)) map.setPaintProperty(BG_ID, 'background-color', bgColor());
   if (!HAS_VECTOR) { setVis('osm', b === 'map'); return; }
-  for (const l of vecLayers) setVis(l.id, layerVis(l));
+  for (const l of vecLayers) { setVis(l.id, layerVis(l)); if (roadOp.has(l.id) && map.getLayer(l.id)) map.setPaintProperty(l.id, 'line-opacity', roadPaint(l.id, b === 'satellite')); }
   $$('#bases .base').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.base === b)));
   if (map.getLayer('contour-lines')) {
     const light = b === 'satellite' || b === 'dark';
@@ -252,7 +287,7 @@ function applyBase() {
     map.setPaintProperty('contour-labels', 'text-halo-color', light ? 'rgba(20,20,20,.8)' : 'rgba(255,255,255,.9)');
   }
 }
-function setBase(b) { state.base = b; LS.set('base', b); applyBase(); }
+function setBase(b) { state.base = b; LS.set('base', b); applyBase(); layersUI.sync(); }
 
 /* ---------- contours ---------- */
 let demSource = null;
@@ -276,55 +311,96 @@ function applyTerrain() {
   t.exaggeration = ex; if (t.options) t.options.exaggeration = ex; map.triggerRepaint();
 }
 
-def('globe', 'viewToggles', 'Globe view', 'See the Earth as a sphere when zoomed out', () => map.setProjection({ type: 'globe' }), () => map.setProjection({ type: 'mercator' }));
-def('buildings', 'viewToggles', '3D buildings', 'Real building heights from OpenStreetMap, zoom in to a town', applyBase, applyBase);
-def('city', 'viewToggles', 'Living 3D city', 'Zoom in to street level: detailed buildings with roofs and windows, trees, moving cars, trains and boats, ports with cranes and ships. Tap a building for its height.',
-  () => city.on(), () => city.off(),
-  `<div class="sub-field sub-checks"><label><input type="checkbox" id="cityMove"> Moving traffic, trains and ships</label><label><input type="checkbox" id="cityShadow"> Sun shadows (slower on older devices)</label></div>`);
-def('labels', 'viewToggles', 'Roads & place names', 'Shown over the satellite view', applyBase, applyBase);
-def('readout', 'viewToggles', 'Live readout', 'Temperature, wind and height under your cursor (on a phone, at the centre crosshair)', () => readout.on(), () => readout.off());
-def('terrain', 'terrainToggles', '3D terrain', 'Mountains and valleys at true scale up close, gently raised from afar',
+// the twelve layers most people want are big buttons at the top of the Layers panel; the rest sit in folded groups below
+def('terrain', 'ltiles', '3D relief', 'Mountains and valleys in real 3D: true scale up close, gently raised from afar',
   () => { applyTerrain(); if (map.getPitch() < 25 && !map.isMoving()) map.easeTo({ pitch: 60, duration: 1200 }); }, () => map.setTerrain(null));
-def('contours', 'terrainToggles', 'Contour lines', 'Elevation lines with labels, zoom 8 and closer', () => { setVis('contour-lines', 1); setVis('contour-labels', 1); }, () => { setVis('contour-lines', 0); setVis('contour-labels', 0); });
-def('hillshade', 'terrainToggles', 'Relief shading', 'Shadows that reveal slopes and ridges', () => setVis('hillshade', 1), () => setVis('hillshade', 0));
-def('relief', 'terrainToggles', 'Elevation colours', 'Green lowlands through brown hills to white peaks', () => setVis('elev-color', 1), () => setVis('elev-color', 0));
-def('rivers', 'terrainToggles', 'Rivers & streams', 'Where water flows, highlighted on any map', () => { if (!HAS_VECTOR) toast('River lines need the street map data, which did not load.'); setVis('rivers', 1); }, () => setVis('rivers', 0));
-def('wind', 'liveToggles', 'Animated wind', 'Moving streaks show where the wind blows and how hard', () => wind.on(), () => wind.off());
-def('wxmap', 'liveToggles', 'Weather map', 'Temperature, rain, clouds and more across the area, now or up to 10 days ahead',
+def('labels', 'ltiles', 'Names & roads', 'Place names, roads, borders and mountain peaks over the satellite view', applyBase, applyBase);
+def('wind', 'ltiles', 'Wind', 'Moving streaks show where the wind blows and how hard', () => wind.on(), () => wind.off());
+def('wxmap', 'ltiles', 'Weather map', 'Temperature, rain, clouds and more across the area, now or up to 10 days ahead',
   () => wxField.on(), () => wxField.off(),
-  `<label class="row-field sub-field" for="wxVar">Show <select id="wxVar"><option value="temp">Temperature</option><option value="hum">Humidity</option><option value="cloud">Cloud cover</option><option value="wind">Wind</option><option value="gust">Wind gusts</option><option value="rain">Rain (per 3 h)</option></select></label>`);
-def('radar', 'liveToggles', 'Rain radar', 'Rain and storms over the last 2 hours, animated', () => radar.start(), () => radar.stop());
-def('geo', 'liveToggles', 'Live satellite clouds', 'Updated every 10 min over the Americas and Asia-Pacific', () => ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(i => setVis(i, 1)), () => ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(i => setVis(i, 0)));
-def('daynight', 'liveToggles', 'Day & night', 'Where the sun is up right now, with twilight', () => { dayNight.update(); setVis('night', 1); }, () => setVis('night', 0));
-def('traffic', 'liveToggles', 'Live traffic', 'Green, orange and red roads (needs a free TomTom key)', () => traffic.on(), () => traffic.off());
-def('photo', 'spaceToggles', 'Satellite photo of the day', 'Whole Earth, clouds, storms, smoke, 375 m detail', () => setVis('sp-photo', 1), () => setVis('sp-photo', 0));
-def('nightlights', 'spaceToggles', 'Night lights, last night', 'Lit and dark areas from the latest night pass', () => setVis('sp-night', 1), () => setVis('sp-night', 0));
-def('citylights', 'spaceToggles', 'City lights, clear view', 'Cloud-free night lights composite (2016)', () => setVis('sp-city', 1), () => setVis('sp-city', 0));
-def('ndvi', 'spaceToggles', 'Vegetation health', 'Green = lush crops and forest, brown = dry or bare (8-day)', () => setVis('sp-ndvi', 1), () => setVis('sp-ndvi', 0));
-def('soilm', 'spaceToggles', 'Soil moisture', 'Wet to dry topsoil from NASA SMAP, a few days old', () => setVis('sp-soilm', 1), () => setVis('sp-soilm', 0));
-def('snow', 'spaceToggles', 'Snow cover', 'Snow on the ground from yesterday’s pass (clouds leave gaps)', () => setVis('sp-snow', 1), () => setVis('sp-snow', 0));
-def('seaice', 'spaceToggles', 'Sea ice', 'Frozen ocean, daily', () => setVis('sp-seaice', 1), () => setVis('sp-seaice', 0));
-def('landcover', 'spaceToggles', 'Land cover', 'Forest, grassland, cropland, desert, ice, water, cities (2024)', () => setVis('sp-land', 1), () => setVis('sp-land', 0));
-def('mines', 'resToggles', 'Mines & minerals', 'Active and closed mines, plants and deposits worldwide (USGS)', () => mines.on(), () => mines.off());
-def('volcanoes', 'resToggles', 'Volcanoes', 'Erupting now, recently active, or dormant (Smithsonian)', () => volc.on(), () => volc.off());
-def('soil', 'resToggles', 'Soil map', 'Soil types and make-up (ISRIC SoilGrids, 250 m)', () => setVis('soil', 1), () => setVis('soil', 0),
+  `<label class="row-field" for="wxVar">Weather map shows <select id="wxVar"><option value="temp">Temperature</option><option value="hum">Humidity</option><option value="cloud">Cloud cover</option><option value="wind">Wind</option><option value="gust">Wind gusts</option><option value="rain">Rain (per 3 h)</option></select></label>`);
+def('radar', 'ltiles', 'Rain radar', 'Rain and storms over the last 2 hours, animated', () => radar.start(), () => radar.stop());
+def('photo', 'ltiles', 'Earth today', 'The latest photo of the whole Earth from space: clouds, storms, smoke and dust', () => setVis('sp-photo', 1), () => setVis('sp-photo', 0));
+def('citylights', 'ltiles', 'Night lights', 'City lights seen from space, a cloud-free view (2016)', () => setVis('sp-city', 1), () => setVis('sp-city', 0));
+def('daynight', 'ltiles', 'Day & night', 'Where the sun is up right now, with twilight', () => { dayNight.update(); setVis('night', 1); }, () => setVis('night', 0));
+def('volcanoes', 'ltiles', 'Volcanoes', 'Erupting now, recently active, or dormant (Smithsonian)', () => volc.on(), () => volc.off());
+def('mines', 'ltiles', 'Mines', 'Active and closed mines, plants and deposits worldwide (USGS)', () => mines.on(), () => mines.off());
+def('contours', 'ltiles', 'Contour lines', 'Elevation lines with labels, zoom 8 and closer', () => { setVis('contour-lines', 1); setVis('contour-labels', 1); }, () => { setVis('contour-lines', 0); setVis('contour-labels', 0); });
+def('grid', 'ltiles', 'Grid lines', 'Latitude and longitude lines, with the Equator, the tropics and the polar circles', () => grid.on(), () => grid.off());
+def('hillshade', 'gRelief', 'Relief shading', 'Shadows that reveal slopes and ridges', () => setVis('hillshade', 1), () => setVis('hillshade', 0));
+def('relief', 'gRelief', 'Elevation colours', 'Green lowlands through brown hills to white peaks', () => setVis('elev-color', 1), () => setVis('elev-color', 0));
+def('rivers', 'gRelief', 'Rivers & streams', 'Where water flows, highlighted on any map', () => { if (!HAS_VECTOR) toast('River lines need the street map data, which did not load.'); setVis('rivers', 1); }, () => setVis('rivers', 0));
+def('geo', 'gLive', 'Live satellite clouds', 'Updated every 10 min over the Americas and Asia-Pacific', () => ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(i => setVis(i, 1)), () => ['sp-geoE', 'sp-geoW', 'sp-hima'].forEach(i => setVis(i, 0)));
+def('nightlights', 'gLive', 'Night lights, last night', 'Lit and dark areas from the latest night pass', () => setVis('sp-night', 1), () => setVis('sp-night', 0));
+def('traffic', 'gLive', 'Live traffic', 'Green, orange and red roads (needs a free TomTom key)', () => traffic.on(), () => traffic.off());
+def('landcover', 'gLand', 'Land cover', 'Forest, grassland, cropland, desert, ice, water, cities (2024)', () => setVis('sp-land', 1), () => setVis('sp-land', 0));
+def('ndvi', 'gLand', 'Vegetation health', 'Green = lush crops and forest, brown = dry or bare (8-day)', () => setVis('sp-ndvi', 1), () => setVis('sp-ndvi', 0));
+def('soilm', 'gLand', 'Soil moisture', 'Wet to dry topsoil from NASA SMAP, a few days old', () => setVis('sp-soilm', 1), () => setVis('sp-soilm', 0));
+def('soil', 'gLand', 'Soil map', 'Soil types and make-up (ISRIC SoilGrids, 250 m)', () => setVis('soil', 1), () => setVis('soil', 0),
   `<label class="row-field sub-field" for="soilVar">Show <select id="soilVar"><option value="wrb">Soil type (WRB)</option><option value="clay">Clay %</option><option value="sand">Sand %</option><option value="soc">Organic carbon</option><option value="phh2o">pH</option></select></label>`);
+def('snow', 'gIce', 'Snow cover', 'Snow on the ground from yesterday’s pass (clouds leave gaps)', () => setVis('sp-snow', 1), () => setVis('sp-snow', 0));
+def('seaice', 'gIce', 'Sea ice', 'Frozen ocean, daily', () => setVis('sp-seaice', 1), () => setVis('sp-seaice', 0));
+def('globe', 'gView', 'Globe view', 'See the Earth as a sphere when zoomed out', () => map.setProjection({ type: 'globe' }), () => map.setProjection({ type: 'mercator' }));
+def('buildings', 'gView', 'Building blocks', 'Simple 3D blocks with real building heights from OpenStreetMap, in towns', applyBase, applyBase);
+def('readout', 'gView', 'Position line', 'Coordinates, ground height, temperature and wind under your cursor (on a phone, at the centre of the screen)', () => readout.on(), () => readout.off());
+
+const ip = (d, w = 1.8) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const TILE_ICO = {
+  terrain: ip('M2.5 19.5l6-10 3.5 5.5 2.5-4 7 8.5z') + ip('M7 12.5l1.5-1 1.5 1.2', 1.5),
+  labels: ip('M12 21s-6.5-5.6-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z') + '<circle cx="12" cy="10.5" r="2.2" fill="currentColor"/>',
+  wind: ip('M3 9h10.5a2.5 2.5 0 1 0-2.5-2.5M3 13h15a2.8 2.8 0 1 1-2.8 2.8M3 17h7'),
+  wxmap: ip('M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z') + '<circle cx="12" cy="17" r="1.7" fill="currentColor"/>',
+  radar: ip('M7 16a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 8.3 4 4 0 0 1 17.5 16z') + ip('M8.5 19l-.8 2M12.5 19l-.8 2M16.5 19l-.8 2'),
+  photo: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/>' + ip('M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17', 1.4),
+  citylights: ip('M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10z') + '<circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="18.5" cy="9" r=".8" fill="currentColor"/>',
+  daynight: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
+  volcanoes: ip('M3 20l6-10h6l6 10z') + ip('M10.5 7.5c-.8-1.2.8-1.8 0-3.2M13.5 7.5c.8-1.2-.8-1.8 0-3.2', 1.5),
+  mines: ip('M7 4.5h10l4 5.5-9 10-9-10z') + ip('M3 10h18M9.5 10L12 20l2.5-10M9.5 10L12 4.5l2.5 5.5', 1.3),
+  contours: ip('M4 13.5c1.5-5 5-8.5 9-8.5s7.5 3 7 7.5-4 7.5-8.5 7.5S3 17.5 4 13.5z') + ip('M8.5 13c.7-2.3 2.3-4 4.3-4s3.4 1.5 3.2 3.5-2 3.5-4 3.5-4-1-3.5-3z', 1.5),
+  grid: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/>' + ip('M3.5 12h17M5.5 7.5h13M5.5 16.5h13M12 3.5v17', 1.3)
+};
+// the Layers panel: how many layers are on in each folded group, and whether the simple view can be restored
+const layersUI = {
+  sync() {
+    $$('.lgroup').forEach(g => { const n = DEFS.filter(d => d.sec === g.dataset.g && state.on[d.id]).length, b = g.querySelector('.lg-n'); if (b) { b.textContent = n || ''; b.hidden = !n; } });
+    const r = $('#layersReset'); if (r) r.hidden = state.base === 'satellite' && DEFS.every(d => !!state.on[d.id] === !!DEFAULT_ON[d.id]);
+  },
+  reset() {
+    for (const d of DEFS) if (!!state.on[d.id] !== !!DEFAULT_ON[d.id]) setToggle(d.id, !!DEFAULT_ON[d.id]);
+    if (state.base !== 'satellite') setBase('satellite');
+    state.terrainOff = false; if (map.getPitch() > 1 || Math.abs(map.getBearing()) > 1) map.easeTo({ pitch: 0, bearing: 0, duration: reduceMotion ? 0 : 800 });
+    layersUI.sync(); toast('Back to the simple view.');
+  }
+};
 
 function renderToggles() {
   for (const d of DEFS) {
-    const box = document.getElementById(d.sec);
-    box.insertAdjacentHTML('beforeend', `<label class="tg"><input type="checkbox" data-t="${d.id}" ${state.on[d.id] ? 'checked' : ''}><span class="sw"></span><span><b>${d.label}</b><small>${d.desc}</small></span></label>${d.extra}`);
+    const box = document.getElementById(d.sec), on = !!state.on[d.id];
+    if (d.sec === 'ltiles') {
+      box.insertAdjacentHTML('beforeend', `<button type="button" class="ltile" data-t="${d.id}" aria-pressed="${on}" title="${esc(d.desc)}"><svg viewBox="0 0 24 24" aria-hidden="true">${TILE_ICO[d.id] || ''}</svg><span>${d.label}</span></button>`);
+      if (d.extra) $('#tileExtras').insertAdjacentHTML('afterbegin', `<div data-x="${d.id}"${on ? '' : ' hidden'}>${d.extra}</div>`);
+    } else box.insertAdjacentHTML('beforeend', `<label class="tg"><input type="checkbox" data-t="${d.id}" ${on ? 'checked' : ''}><span class="sw"></span><span><b>${d.label}</b><small>${d.desc}</small></span></label>${d.extra}`);
   }
-  $$('[data-t]').forEach(i => i.addEventListener('change', () => setToggle(i.dataset.t, i.checked, true)));
+  $$('input[data-t]').forEach(i => i.addEventListener('change', () => setToggle(i.dataset.t, i.checked, true)));
+  $$('button[data-t]').forEach(b => b.addEventListener('click', () => setToggle(b.dataset.t, b.getAttribute('aria-pressed') !== 'true', true)));
+  $$('[data-x]').forEach(x => { x.hidden = !state.on[x.dataset.x]; });
   $('#bases').innerHTML = Object.entries(BASES).map(([k, b]) => `<button type="button" class="base" data-base="${k}" aria-pressed="${k === state.base}"><i style="background:${b.sw}"></i>${b.name}</button>`).join('');
   $$('#bases .base').forEach(b => b.addEventListener('click', () => setBase(b.dataset.base)));
+  layersUI.sync();
 }
 // from a tap, the switch moves first and the map work runs on the next frame, so the page never feels stuck
 function setToggle(id, v, fromTap) {
   const d = DEFS.find(x => x.id === id); if (!d) return;
   state.on[id] = !!v; LS.set('on', state.on);
-  const cb = document.querySelector(`[data-t="${id}"]`); if (cb) cb.checked = !!v;
-  const run = () => { if (state.on[id] !== !!v) return; try { v ? d.on() : d.off(); } catch (e) { console.warn(id, e); } mapKey.render(); };
+  const el = document.querySelector(`[data-t="${id}"]`);
+  if (el) { if (el.type === 'checkbox') el.checked = !!v; else el.setAttribute('aria-pressed', String(!!v)); }
+  const x = document.querySelector(`[data-x="${id}"]`); if (x) x.hidden = !v;
+  if (fromTap && id === 'terrain') state.terrainOff = !v; // tilting the view will not switch the relief back on against the visitor's choice
+  layersUI.sync();
+  const run = () => {
+    if (state.on[id] !== !!v) return; try { v ? d.on() : d.off(); } catch (e) { console.warn(id, e); } mapKey.render();
+    if (fromTap && v && KEYS[id] && !isMobile()) mapKey.setOpen(true); // the colours of the new layer are explained straight away
+  };
   if (fromTap) requestAnimationFrame(() => setTimeout(run, 0)); else run();
 }
 
@@ -545,7 +621,11 @@ const wxData = {
 const wxField = {
   mk: new Map(),
   on() { wxData.start(); wxField.draw(); },
-  off() { wxField.clear(); setVis('wxfield', 0); timeBar.render(); wxData.stopIfIdle(); },
+  off() {
+    wxField.clear(); setVis('wxfield', 0);
+    if (wxData.times.length) { const nowT = wxData.times[wxData.nowIdx()]; if (wxData.sel !== nowT) { wxData.sel = nowT; wxData.emit(); } }
+    timeBar.render(); wxData.stopIfIdle();
+  },
   clear() { wxField.mk.forEach(m => m.remove()); wxField.mk.clear(); },
   draw() {
     if (!state.on.wxmap || !map.getSource('wxfield')) return;
@@ -586,14 +666,14 @@ const wxField = {
 const timeBar = {
   play: null, label: '',
   render() {
-    const bar = $('#wxBar'), ts = wxData.times, show = (state.on.wxmap || state.on.wind) && ts.length > 0;
+    const bar = $('#wxBar'), ts = wxData.times, show = state.on.wxmap && ts.length > 0;
     bar.hidden = !show; if (!show) { if (timeBar.play) timeBar.toggle(); return; }
     const sl = $('#wxSlider'), ni = wxData.nowIdx(), i = wxData.idx();
     sl.min = ni; sl.max = ts.length - 1; sl.value = i;
     const d = new Date(ts[i]);
     timeBar.label = i === ni ? T('Now') : `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     $('#wxTime').textContent = timeBar.label;
-    $('#wxLbl').textContent = state.on.wxmap ? WXV[state.wxVar].name : 'Wind';
+    $('#wxLbl').textContent = WXV[state.wxVar].name;
   },
   set(i) { const ts = wxData.times; if (!ts.length) return; wxData.sel = ts[Math.max(0, Math.min(ts.length - 1, i))]; wxData.emit(); },
   toggle() {
@@ -604,7 +684,9 @@ const timeBar = {
 };
 
 /* animated wind particles drawn on a canvas over the map */
-const WIND_MAXZ = 12; // closer than this the weather grid is too coarse for streaks to mean much
+const WIND_MAXZ = 9.5; // closer than this the weather grid is too coarse for streaks to mean much
+// the streaks are a picture of the wind seen from above: they step aside in a close or tilted 3D view, where they would float in front of the mountains
+const windHidden = () => map.getZoom() > WIND_MAXZ || map.getPitch() > 30;
 const WIND_COL = [[10, 'rgba(255,255,255,.5)'], [20, 'rgba(225,240,255,.75)'], [35, 'rgba(158,208,255,.9)'], [50, 'rgba(247,228,99,.95)'], [70, 'rgba(245,154,59,.95)'], [1e9, 'rgba(232,69,44,.95)']];
 const wind = {
   cv: null, ctx: null, parts: [], raf: 0, dirty: true, W: 0, H: 0, active: false,
@@ -673,7 +755,7 @@ const wind = {
     wind.raf = requestAnimationFrame(wind.frame);
     if (document.hidden || !wind.active) return;
     const c = wind.ctx;
-    if (!wxData.grid('u') || map.getZoom() > WIND_MAXZ) { if (!wind.blank) { c.clearRect(0, 0, wind.W, wind.H); wind.blank = true; } return; }
+    if (!wxData.grid('u') || windHidden()) { if (!wind.blank) { c.clearRect(0, 0, wind.W, wind.H); wind.blank = true; } return; }
     if (performance.now() - wind.moved < 220) { if (!wind.blank) { c.clearRect(0, 0, wind.W, wind.H); wind.blank = true; } return; }
     wind.blank = false;
     if (wind.dirty) {
@@ -689,7 +771,7 @@ const wind = {
   },
   still() {
     if (!wind.active || !wind.ctx) return; const c = wind.ctx; c.clearRect(0, 0, wind.W, wind.H);
-    if (!wxData.grid('u') || map.getZoom() > WIND_MAXZ) return;
+    if (!wxData.grid('u') || windHidden()) return;
     wind.useT = !!map.terrain && map.getPitch() > 15 && map.getZoom() > 6;
     wind.parts.forEach(p => { p.x = null; });
     for (let i = 0; i < 18; i++) { const segs = WIND_COL.map(() => []); wind.advance(segs, true); wind.stroke(segs); }
@@ -719,69 +801,178 @@ const dem = {
   }
 };
 
-/* live readout under the cursor (computer) or at a centre crosshair (phone) */
+/* position line along the bottom edge: the coordinates, ground height and weather under the cursor (on a phone, at the
+   centre of the screen), then where the view is looking from */
+const PB_ICO = {
+  c: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  m: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6.2 1.6L10.4 19z" fill="currentColor"/></svg>'
+};
 const readout = {
-  el: null, ret: null, touch: matchMedia('(hover: none)').matches, ll: null, pt: null, queued: false, seq: 0, active: false,
+  el: null, ret: null, touch: matchMedia('(hover: none)').matches, ll: null, over: false, queued: false, active: false, armed: false, retT: 0, hTxt: '', hKey: '', eleT: 0, eleNext: null, obs: null,
   on() {
-    if (!readout.el) {
-      readout.el = document.createElement('div'); readout.el.className = 'readout'; readout.el.setAttribute('aria-live', 'off'); readout.el.setAttribute('data-notr', ''); readout.el.hidden = true; document.body.appendChild(readout.el);
-      readout.ret = document.createElement('div'); readout.ret.className = 'reticle'; readout.ret.hidden = true; readout.ret.setAttribute('aria-hidden', 'true'); document.body.appendChild(readout.ret);
-    }
-    readout.active = true; wxData.start();
-    if (readout.touch) { map.on('move', readout.onCenter); readout.onCenter(); }
-    else { map.getCanvas().addEventListener('mousemove', readout.onMouse); map.getCanvas().addEventListener('mouseleave', readout.hide); }
+    readout.el = $('#posBar');
+    if (!readout.ret) { readout.ret = document.createElement('div'); readout.ret.className = 'reticle'; readout.ret.setAttribute('aria-hidden', 'true'); document.body.appendChild(readout.ret); }
+    // the map's corner buttons sit just above the line, however tall it is
+    if (!readout.obs && window.ResizeObserver) { readout.obs = new ResizeObserver(readout.size); readout.obs.observe(readout.el); }
+    readout.active = true; readout.el.hidden = false; wxData.start();
+    map.on('move', readout.onMove);
+    if (!readout.touch) { map.getCanvas().addEventListener('mousemove', readout.onMouse); map.getCanvas().addEventListener('mouseleave', readout.onLeave); }
+    readout.onMove(); readout.size();
   },
   off() {
-    readout.active = false; map.off('move', readout.onCenter);
-    map.getCanvas().removeEventListener('mousemove', readout.onMouse); map.getCanvas().removeEventListener('mouseleave', readout.hide);
-    readout.hide(); if (readout.ret) readout.ret.hidden = true; wxData.stopIfIdle();
+    readout.active = false; map.off('move', readout.onMove);
+    map.getCanvas().removeEventListener('mousemove', readout.onMouse); map.getCanvas().removeEventListener('mouseleave', readout.onLeave);
+    if (readout.el) readout.el.hidden = true; if (readout.ret) readout.ret.classList.remove('show');
+    readout.size(); wxData.stopIfIdle();
   },
-  hide() { if (readout.el) readout.el.hidden = true; readout.ll = null; },
-  panelOpen: () => PANELS.some(p => !document.getElementById(p).hidden),
+  size() { const h = readout.active && readout.el ? readout.el.offsetHeight : 0; document.documentElement.style.setProperty('--posh', h + 'px'); },
   onMouse(e) {
-    const r = map.getCanvas().getBoundingClientRect(); readout.pt = [e.clientX, e.clientY];
-    const ll = map.unproject([e.clientX - r.left, e.clientY - r.top]), q = map.project(ll);
-    if (Math.abs(q.x - (e.clientX - r.left)) > 3 || Math.abs(q.y - (e.clientY - r.top)) > 3) { readout.hide(); return; }
-    readout.ll = ll; readout.queue();
+    const r = map.getCanvas().getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const ll = map.unproject([x, y]), q = map.project(ll);
+    readout.over = Math.abs(q.x - x) <= 3 && Math.abs(q.y - y) <= 3; // beyond the edge of the globe there is no place under the cursor
+    readout.ll = readout.over ? ll : map.getCenter(); readout.queue();
   },
-  // on a phone the crosshair and its box stay out of the way until the visitor first moves the map
-  armed: false,
-  onCenter() {
+  onLeave() { readout.over = false; readout.ll = map.getCenter(); readout.queue(); },
+  // on a phone a small crosshair marks the centre while the map moves, then fades away
+  onMove() {
     if (!readout.active) return;
-    const open = !readout.armed || (isMobile() && readout.panelOpen()); readout.ret.hidden = open;
-    if (open) { readout.hide(); return; }
-    const c = map.getContainer(); readout.pt = [c.clientWidth / 2, c.clientHeight / 2];
-    readout.ll = map.getCenter(); readout.queue();
+    if (!readout.over) readout.ll = map.getCenter();
+    if (readout.touch && readout.armed && !flight.on) { readout.ret.classList.add('show'); clearTimeout(readout.retT); readout.retT = setTimeout(() => readout.ret.classList.remove('show'), 1500); }
+    readout.queue();
   },
-  again() { if (readout.active && readout.ll) readout.queue(); },
+  again() { if (readout.active) readout.queue(); },
   queue() { if (readout.queued) return; readout.queued = true; requestAnimationFrame(() => { readout.queued = false; readout.render(); }); },
   render() {
-    const ll = readout.ll, el = readout.el; if (!ll || !el) return;
+    const el = readout.el; if (!el || !readout.active) return;
+    const ll = readout.ll || map.getCenter(), lat = ll.lat, lng = wrapLon(ll.lng), z = map.getZoom(), dp = z < 6 ? 2 : z < 11 ? 3 : 4;
+    const key = lat.toFixed(4) + ',' + lng.toFixed(4);
+    const it = (h, cls = '') => `<span class="pb-i${cls}">${h}</span>`;
+    const pt = [it(`${fx(Math.abs(lat), dp)}° ${lat >= 0 ? 'N' : 'S'}, ${fx(Math.abs(lng), dp)}° ${lng >= 0 ? 'E' : WEST}`), it(esc(readout.hTxt || '…'), key === readout.hKey ? '' : ' stale')];
     const t = wxData.interp('temperature_2m', ll.lng, ll.lat), u = wxData.interp('u', ll.lng, ll.lat), v = wxData.interp('v', ll.lng, ll.lat);
-    const parts = [];
-    if (t != null) parts.push(`<b>${U.t(t)}</b>`);
-    if (u != null && v != null) { const sp = Math.hypot(u, v), from = (Math.atan2(-u, -v) / RAD + 360) % 360; parts.push(`<span class="ro-wind"><svg viewBox="0 0 24 24" style="transform:rotate(${from + 180}deg)"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>${compass(from)} ${U.w(sp)}</span>`); }
+    if (t != null) pt.push(it(`<b>${U.t(t)}</b>`));
+    if (u != null && v != null) { const sp = Math.hypot(u, v), from = (Math.atan2(-u, -v) / RAD + 360) % 360; pt.push(it(`<svg viewBox="0 0 24 24" style="transform:rotate(${from + 180}deg)"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>${compass(from)} ${U.w(sp)}`, ' pb-x pb-wind')); }
     const xv = WXV[state.wxVar];
-    if (state.on.wxmap && !['temp', 'wind'].includes(state.wxVar)) { const val = wxData.interp(xv.key, ll.lng, ll.lat); if (val != null) parts.push(`${T(xv.name)} ${esc(xv.fmt(val))}`); }
-    if (wxData.times.length && wxData.idx() !== wxData.nowIdx()) parts.push(`<span class="ro-mute">${esc(timeBar.label)}</span>`);
-    const my = ++readout.seq;
-    el.innerHTML = `<div>${parts.join(' · ') || `<span class="ro-mute">${T('Weather loading…')}</span>`}</div><div class="ro-mute"><span class="ro-ele">…</span> · ${ll.lat.toFixed(4)}, ${wrapLon(ll.lng).toFixed(4)}</div>`;
-    el.hidden = false;
-    readout.place();
-    readout.ele(my);
+    if (state.on.wxmap && !['temp', 'wind'].includes(state.wxVar)) { const val = wxData.interp(xv.key, ll.lng, ll.lat); if (val != null) pt.push(it(`${T(xv.name)} ${esc(xv.fmt(val))}`)); }
+    if (wxData.times.length && wxData.idx() !== wxData.nowIdx()) pt.push(it(esc(timeBar.label), ' ro-mute'));
+    const view = [], alt = camAlt(), b = ((map.getBearing() % 360) + 360) % 360, ex = map.terrain ? map.terrain.exaggeration : 1;
+    const turned = b > 0.5 && b < 359.5, plain = !turned && map.getPitch() < 5;
+    if (isFinite(alt) && alt > 0) view.push(it(tf('seen from {} up', U.d(alt))));
+    view.push(it(tf('facing {}', compass(b)) + (turned ? ` ${Math.round(b)}°` : '')));
+    if (ex > 1.01) view.push(it(tf('relief ×{}', fx(ex, 1))));
+    el.innerHTML = `<span class="pb-pt">${readout.over ? PB_ICO.m : PB_ICO.c}${pt.join('')}</span><span class="pb-view${plain ? ' pb-plain' : ''}">${view.join('')}</span>`;
+    if (key !== readout.hKey) readout.ele(key);
   },
-  // the height lookup downloads an elevation tile, so it waits until the cursor or the map rests for a moment
-  ele: debounce(my => {
-    const ll = readout.ll, el = readout.el; if (!ll || my !== readout.seq) return;
-    dem.at(ll.lng, ll.lat).then(h => { if (my !== readout.seq) return; const s2 = el.querySelector('.ro-ele'); if (s2) s2.textContent = h == null ? '' : h < -5 ? tf('sea depth {}', U.h(-h)) : tf('height {}', U.h(Math.max(0, h))); });
-  }, 180),
-  place() {
-    const el = readout.el, [x, y] = readout.pt || [0, 0], w = el.offsetWidth, h = el.offsetHeight;
-    if (readout.touch) { el.style.left = Math.round(x - w / 2) + 'px'; el.style.top = Math.round(y + 26) + 'px'; return; }
-    el.style.left = Math.round(x + 18 + w > innerWidth - 8 ? x - w - 14 : x + 18) + 'px';
-    el.style.top = Math.round(y + 18 + h > innerHeight - 8 ? y - h - 12 : y + 18) + 'px';
+  // the height comes from an elevation tile; it is looked up at most four times a second while the cursor or the map moves
+  ele(key) {
+    if (readout.eleT) { readout.eleNext = key; return; }
+    readout.eleT = setTimeout(() => { readout.eleT = 0; const k = readout.eleNext; readout.eleNext = null; if (k && k !== readout.hKey) readout.ele(k); }, 250);
+    const [la, lo] = key.split(',').map(Number);
+    dem.at(lo, la).then(h => {
+      readout.hTxt = h == null ? '' : h < -5 ? tf('sea depth {}', U.h(-h)) : tf('height {}', U.h(Math.max(0, h))); readout.hKey = key;
+      readout.again();
+    });
   }
 };
+
+/* ---------- grid lines: latitude and longitude, with the Equator, the tropics and the polar circles named ---------- */
+const TROPIC = 23.4364, POLAR = 66.5636, GRID_STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30];
+const grid = {
+  key: '',
+  on() { setVis('grid-line', 1); setVis('grid-label', 1); map.on('moveend', grid.update); grid.key = ''; grid.update(); },
+  off() { setVis('grid-line', 0); setVis('grid-label', 0); map.off('moveend', grid.update); },
+  label(v, step, pos, neg) { const d = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3; return fx(Math.abs(v), d) + '°' + (Math.abs(v) < 1e-9 ? '' : ' ' + (v > 0 ? pos : neg)); },
+  // the lines get closer together as the view zooms in; only the ones in view are drawn
+  update() {
+    const src = map.getSource('grid'); if (!src) return;
+    // from afar the step follows the zoom; closer in, about four to eight lines cross the screen, on a phone as on a wide monitor
+    const z = map.getZoom(), fit = 360 / (512 * 2 ** z) * map.getCanvas().clientWidth / 4;
+    let step = z < 2.2 ? 30 : z < 3.6 ? 15 : z < 5 ? 10 : [...GRID_STEPS].reverse().find(v => v <= Math.min(5, fit)) || 0.001;
+    let w = -180, e = 180, lo = -80, hi = 80;
+    if (step < 5) {
+      const b = map.getBounds(); w = b.getWest(); e = b.getEast(); lo = b.getSouth(); hi = b.getNorth();
+      const mx = (e - w) * 0.25, my = (hi - lo) * 0.25; w = Math.max(-180, w - mx); e = Math.min(180, e + mx); lo = Math.max(-85, lo - my); hi = Math.min(85, hi + my);
+      while (((e - w) / step > 48 || (hi - lo) / step > 48) && step < 30) step = GRID_STEPS[GRID_STEPS.indexOf(step) + 1];
+      if (step >= 5) { w = -180; e = 180; lo = -80; hi = 80; }
+    }
+    const i0 = Math.ceil(w / step - 1e-9), i1 = Math.floor(e / step + 1e-9), j0 = Math.ceil(lo / step - 1e-9), j1 = Math.floor(hi / step + 1e-9);
+    const key = [step, i0, i1, j0, j1].join('|'); if (key === grid.key) return; grid.key = key;
+    const f = [], seg = (a, b2, fn) => { const k = Math.max(2, Math.ceil(Math.abs(b2 - a) / 3)); return Array.from({ length: k + 1 }, (_, i) => fn(a + (b2 - a) * i / k)); };
+    const line = (coords, name, k) => f.push({ type: 'Feature', properties: { n: name, k }, geometry: { type: 'LineString', coordinates: coords } });
+    for (let i = i0; i <= i1; i++) { const x = +(i * step).toFixed(4); if (Math.abs(x) < 1e-9 || Math.abs(Math.abs(x) - 180) < 1e-9) continue; line(seg(lo, hi, y => [x, y]), grid.label(x, step, 'E', WEST), 0); }
+    for (let j = j0; j <= j1; j++) { const y = +(j * step).toFixed(4); if (Math.abs(y) < 1e-9) continue; line(seg(w, e, x => [x, y]), grid.label(y, step, 'N', 'S'), 0); }
+    [[0, 'Equator'], [TROPIC, 'Tropic of Cancer'], [-TROPIC, 'Tropic of Capricorn'], [POLAR, 'Arctic Circle'], [-POLAR, 'Antarctic Circle']].forEach(([y, name]) => line(seg(-180, 180, x => [x, y]), T(name), 1));
+    line(seg(-85, 85, y => [0, y]), T('Prime meridian'), 1); line(seg(-85, 85, y => [180, y]), T('180° meridian'), 1);
+    src.setData({ type: 'FeatureCollection', features: f });
+  }
+};
+
+/* ---------- locator: a small globe that shows where the view is on the Earth; a tap returns to the whole planet ---------- */
+const locator = {
+  el: null, cv: null, land: null, loading: null, shown: false, at: 0,
+  init() {
+    locator.el = $('#locator'); locator.cv = locator.el.querySelector('canvas');
+    locator.el.addEventListener('click', locator.home);
+    map.on('move', locator.queue); map.on('moveend', locator.draw); locator.draw();
+  },
+  home() {
+    cine.token++; camera.orbit(false); if (flight.on) flight.stop();
+    const o = { center: map.getCenter(), zoom: isMobile() ? 1.1 : 1.7, pitch: 0, bearing: 0 };
+    if (reduceMotion) map.jumpTo(o); else map.flyTo(Object.assign(o, { speed: 1.2, curve: 1.4, essential: true }));
+  },
+  // while the map moves, the little globe is redrawn at most eight times a second
+  queue() { const now = performance.now(); if (now - locator.at < 120) return; locator.at = now; locator.draw(); },
+  draw() {
+    const show = map.getZoom() >= 4.3 && !flight.on, el = locator.el; if (!el) return;
+    if (show !== locator.shown) { locator.shown = show; el.hidden = !show; }
+    if (!show) return;
+    if (!locator.land && !locator.loading) locator.loading = getJSON('/world/data/land.json?v=' + V).then(d => { locator.land = d.rings || []; locator.draw(); }).catch(() => { locator.land = []; });
+    const cv = locator.cv, dpr = Math.min(2, devicePixelRatio || 1), W = Math.round((cv.clientWidth || 84) * dpr);
+    if (cv.width !== W) cv.width = cv.height = W;
+    const x = cv.getContext('2d'), R = W / 2 - 1.5 * dpr, c = map.getCenter(), l0 = c.lng * RAD, p0 = c.lat * 0.6 * RAD, sp = Math.sin(p0), cp = Math.cos(p0);
+    // the Earth seen from far above the place; points on the far side are moved to the rim
+    const proj = (lng, lat) => {
+      const l = lng * RAD - l0, p = lat * RAD, cl = Math.cos(l), cph = Math.cos(p), sph = Math.sin(p), back = sp * sph + cp * cph * cl < 0;
+      let px = cph * Math.sin(l), py = cp * sph - sp * cph * cl;
+      if (back) { const m = Math.hypot(px, py) || 1; px /= m; py /= m; }
+      return [W / 2 + px * R, W / 2 - py * R, back];
+    };
+    x.clearRect(0, 0, W, W);
+    const g = x.createRadialGradient(W * 0.38, W * 0.34, R * 0.1, W / 2, W / 2, R); g.addColorStop(0, '#2f6fae'); g.addColorStop(1, '#0d2b4d');
+    x.beginPath(); x.arc(W / 2, W / 2, R, 0, 7); x.fillStyle = g; x.fill();
+    x.save(); x.clip(); x.fillStyle = '#86b274'; x.beginPath();
+    for (const r of locator.land || []) {
+      const pts = []; let seen = false;
+      for (let i = 0; i < r.length; i += 2) { const q = proj(r[i] / 10, r[i + 1] / 10); pts.push(q); if (!q[2]) seen = true; }
+      if (!seen) continue;
+      pts.forEach((q, i) => { if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]); }); x.closePath();
+    }
+    x.fill(); x.restore();
+    x.beginPath(); x.arc(W / 2, W / 2, R, 0, 7); x.lineWidth = 1.5 * dpr; x.strokeStyle = 'rgba(255,255,255,.6)'; x.stroke();
+    // the place in view, and the direction the view looks in
+    const q = proj(c.lng, c.lat), b = map.getBearing() * RAD - Math.PI / 2;
+    if (map.getPitch() > 15) { x.beginPath(); x.moveTo(q[0], q[1]); x.arc(q[0], q[1], R * 0.46, b - 0.45, b + 0.45); x.closePath(); x.fillStyle = 'rgba(255,135,48,.5)'; x.fill(); }
+    x.beginPath(); x.arc(q[0], q[1], 3.2 * dpr, 0, 7); x.fillStyle = '#FF8730'; x.fill(); x.lineWidth = 1.5 * dpr; x.strokeStyle = '#fff'; x.stroke();
+  }
+};
+
+/* ---------- UTM grid reference (WGS 84): the coordinates used on topographic maps, in surveying and in mining ---------- */
+function utm(lat, lng) {
+  if (lat < -80 || lat > 84) return null;
+  let zone = Math.min(60, Math.floor((lng + 180) / 6) + 1);
+  if (lat >= 56 && lat < 64 && lng >= 3 && lng < 12) zone = 32; // south-west Norway
+  if (lat >= 72) { if (lng >= 0 && lng < 9) zone = 31; else if (lng >= 9 && lng < 21) zone = 33; else if (lng >= 21 && lng < 33) zone = 35; else if (lng >= 33 && lng < 42) zone = 37; } // Svalbard
+  const band = 'CDEFGHJKLMNPQRSTUVWXX'[Math.floor((lat + 80) / 8)];
+  const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996, e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  const ph = lat * RAD, dl = (lng - ((zone - 1) * 6 - 177)) * RAD, sn = Math.sin(ph), cs = Math.cos(ph), tn = Math.tan(ph);
+  const N = a / Math.sqrt(1 - e2 * sn * sn), t2 = tn * tn, C = ep2 * cs * cs, A = cs * dl;
+  const M = a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * ph - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * ph)
+    + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * ph) - (35 * e2 ** 3 / 3072) * Math.sin(6 * ph));
+  const east = k0 * N * (A + (1 - t2 + C) * A ** 3 / 6 + (5 - 18 * t2 + t2 * t2 + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
+  let north = k0 * (M + N * tn * (A * A / 2 + (5 - t2 + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * t2 + t2 * t2 + 600 * C - 330 * ep2) * A ** 6 / 720));
+  if (lat < 0) north += 10000000;
+  return { zone, band, e: Math.round(east), n: Math.round(north) };
+}
+const gridRef = (lat, lng) => { const u = utm(lat, wrapLon(lng)); return `<span>${lat.toFixed(5)}, ${wrapLon(lng).toFixed(5)}</span>` + (u ? ` <span>UTM ${u.zone}${u.band} ${fmtN(u.e)} E ${fmtN(u.n)} N</span>` : ''); };
 
 /* ---------- radar ---------- */
 const radar = {
@@ -971,7 +1162,7 @@ async function init() {
   geo.on('geolocate', e => { me = { lng: e.coords.longitude, lat: e.coords.latitude, acc: e.coords.accuracy }; });
   geo.on('error', () => toast('Location is off or not allowed. Turn on location for this site in your browser settings.'));
   scale = new maplibregl.ScaleControl({ unit: metric ? 'metric' : 'imperial' }); map.addControl(scale, 'bottom-left');
-  map.on('styleimagemissing', e => { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
+  map.on('styleimagemissing', e => { if (map.hasImage(e.id)) return; if (e.id === 'peak-tri') map.addImage(e.id, peakIcon(), { pixelRatio: 2 }); else map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
   // layers are added as soon as the style is known, without waiting for the first tiles
   let started = false; const go = () => { if (started) return; started = true; setupLayers(); };
   map.once('style.load', go); map.once('load', go); window.worldMap = map;
@@ -1049,6 +1240,13 @@ function setupLayers() {
   addLayer({ id: 'measure-line', type: 'line', source: 'measure', paint: { 'line-color': '#ffd23f', 'line-width': 3, 'line-dasharray': [2, 1.5] } });
   addLayer({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-color': '#ffd23f', 'circle-radius': 5, 'circle-stroke-color': '#000', 'circle-stroke-width': 1.5 } });
 
+  // grid lines of latitude and longitude
+  map.addSource('grid', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  addLayer({ id: 'grid-line', type: 'line', source: 'grid', layout: { visibility: 'none' }, paint: { 'line-color': ['case', ['==', ['get', 'k'], 1], '#ffd27a', '#ffffff'],
+    'line-opacity': ['case', ['==', ['get', 'k'], 1], 0.9, 0.38], 'line-width': ['case', ['==', ['get', 'k'], 1], 1.5, 0.8] } });
+  addLayer({ id: 'grid-label', type: 'symbol', source: 'grid', layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 340, 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'],
+    'text-size': ['case', ['==', ['get', 'k'], 1], 12, 10.5], 'text-padding': 6 }, paint: { 'text-color': ['case', ['==', ['get', 'k'], 1], '#ffe2a8', '#ffffff'], 'text-halo-color': 'rgba(8,14,22,.85)', 'text-halo-width': 1.4 } });
+
   applyBase();
   for (const d of DEFS) if (state.on[d.id] && !['globe', 'buildings', 'labels'].includes(d.id)) setToggle(d.id, true);
   if (!state.on.globe) map.setProjection({ type: 'mercator' });
@@ -1056,22 +1254,22 @@ function setupLayers() {
   dayNight.update(); setInterval(() => { if (state.on.daynight) dayNight.update(); }, 60000);
   setInterval(refreshLive, 10 * 60000);
   map.on('zoomend', () => { if (state.on.terrain) applyTerrain(); });
-  map.on('moveend', groundCheck);
-  bindMap(); camera.bind(); mapKey.bind(); mapKey.render(); flight.bind();
-  map.on('zoomend', () => { if (state.on.city && !city.api && map.getZoom() >= 12.5) city.load(); });
-  if (state.on.city && map.getZoom() >= 12.5) city.load();
+  map.on('moveend', groundCheck); map.on('idle', groundCheck);
+  bindMap(); camera.bind(); mapKey.bind(); mapKey.render(); flight.bind(); locator.init();
   $$('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach(e => { e.classList.toggle('maplibregl-compact-show', false); e.open = false; });
-  setStatus('Tap anywhere for address, weather and more');
+  setStatus('Tap anywhere for address, weather and more', 9000);
   // the loading screen lifts when the base map has arrived (or after 8 seconds on a slow line), not when every extra is in
   const src = { satellite: 'sat', topo: 'topo', dark: 'darkbase', map: HAS_VECTOR ? 'openmaptiles' : 'osm' }[state.base];
   const bootDone = () => {
     const b = $('#boot'); if (!b || b.classList.contains('gone')) return;
     map.off('sourcedata', onData); b.classList.add('gone'); setTimeout(() => b.remove(), 800); ui.first();
+    setTimeout(foldCredits, 2500);
   };
   const onData = e => { if (e.sourceId === src && e.isSourceLoaded && map.isSourceLoaded(src)) bootDone(); };
   map.on('sourcedata', onData); map.once('load', bootDone); setTimeout(bootDone, 8000);
   if (!linked.hash && !linked.tour && !linked.place && !reduceMotion) spin();
 }
+function foldCredits() { $$('.maplibregl-ctrl-attrib').forEach(e => { e.classList.remove('maplibregl-compact-show'); e.removeAttribute('open'); }); }
 // After a fly-in on the globe with 3D terrain, MapLibre can stop with the camera still thinking the ground is at 0 m.
 // The camera then sits inside the mountain and the map draws nothing. A jump to the same spot makes it measure again.
 let groundFixedAt = '';
@@ -1114,13 +1312,12 @@ function toolState() {
     if (up !== ui.padded) { ui.padded = up; map.setPadding({ top: 0, left: 0, right: 0, bottom: up ? Math.round($('#discover').offsetHeight * 0.85) : 0 }); }
   }
   $('#layersBtn').setAttribute('aria-expanded', String(!$('#layers').hidden));
-  $('#routeBtn').setAttribute('aria-expanded', String(!$('#route').hidden));
   $('#timeBtn').setAttribute('aria-expanded', String(!$('#time').hidden || timeTravel.active));
   // the map key moves aside when a side panel opens
   document.body.classList.toggle('rp', RIGHTP.some(p => !document.getElementById(p).hidden));
   document.body.classList.toggle('lp', LEFTP.some(p => !document.getElementById(p).hidden));
   if (map) mapKey.fit();
-  if (readout.active && readout.touch) readout.onCenter();
+  readout.again();
 }
 function openPanel(id) {
   for (const p of PANELS) {
@@ -1134,7 +1331,6 @@ function closePanel(id, auto) {
   const el = document.getElementById(id); if (el.hidden) return; el.hidden = true;
   if (id === 'measure') measure.stop();
   if (id === 'info' && pin && !auto) { pin.remove(); pin = null; }
-  if (id === 'info' && city.api) city.api.clearSel();
   if (id === 'time' && !auto) timeTravel.close();
   toolState();
 }
@@ -1302,13 +1498,11 @@ async function openPlace(ll, opt = {}) {
   dropPin([lng, lat]); openPanel('info'); $('#info').scrollTop = 0;
   $('#placeName').textContent = opt.title || T('Dropped pin');
   $('#placeSub').textContent = [opt.kind, `${dms(lat, 'N', 'S')} ${dms(lng, 'E', WEST)}`].filter(Boolean).join(' · ');
-  $('#mineCard').hidden = true; $('#mineCard').innerHTML = ''; $('#bldCard').hidden = true; $('#bldCard').innerHTML = '';
-  if (!opt.building && city.api) city.api.clearSel();
+  $('#mineCard').hidden = true; $('#mineCard').innerHTML = ''; $('#placeGrid').innerHTML = gridRef(lat, lng);
   $('#soilBox').innerHTML = ''; $('#farm').innerHTML = '';
   renderAddress(opt.address || null);
   if (opt.mine) mineCard(opt.mine, [lng, lat]);
   if (opt.volcano) volcCard(opt.volcano);
-  if (opt.building) buildingCard(opt.building);
   if (!opt.address) reverseGeo(lng, lat).then(r => {
     if (seq !== placeSeq || !r) return;
     if (!opt.title && r.title) { $('#placeName').textContent = r.title; place.title = r.title; }
@@ -1441,13 +1635,12 @@ async function volcCard(p) {
     ${d.summary ? `<div><dt>About</dt><dd>${esc(d.summary)}</dd></div>` : ''}</dl><div class="actions"><button type="button" class="chip primary" id="volc3d">View in 3D</button><a class="chip linkchip" href="${esc(d.url || 'https://volcano.si.edu/')}" target="_blank" rel="noopener">Smithsonian record</a></div>`;
   $('#volc3d').addEventListener('click', () => view3D([place.lng, place.lat], 12.5));
 }
-// fly in low over the place in 3D, then show the camera pad so the view can be turned, tilted and moved
-function view3D(ll, zoom = 14.5, quiet) {
+// fly in low over the place in 3D, over the satellite photos and the real relief, then turn slowly around it
+function view3D(ll, zoom = 14.5) {
   if (state.base !== 'satellite') setBase('satellite');
   if (!state.on.terrain) setToggle('terrain', true);
   if (isMobile()) PANELS.forEach(p => { const el = document.getElementById(p); if (!el.hidden) el.classList.add('peek'); });
   flyCine({ center: ll, zoom, pitch: 62, bearing: map.getBearing() - 35, offset: padOffset() }, true);
-  if (!quiet) camera.pad(true);
 }
 const M3D = { pit: ['Open pit', '#ff8a1a'], dump: ['Waste dump', '#c0824a'], tailings: ['Tailings', '#39c0c0'], plant: ['Plant / mine buildings', '#ffd23f'], shaft: ['Shaft', '#ff3b30'], portal: ['Adit / portal', '#ff3b30'], old: ['Old workings', '#c879ff'] };
 async function mine3D(ll) {
@@ -1686,8 +1879,8 @@ const nav = {
 /* ---------- measure ---------- */
 const measure = {
   on: false, pts: [],
-  start() { measure.on = true; measure.pts = []; measure.draw(); openPanel('measure'); $('#measureBtn').setAttribute('aria-pressed', 'true'); map.getCanvas().style.cursor = 'crosshair'; },
-  stop() { measure.on = false; measure.pts = []; measure.draw(); $('#measureBtn').setAttribute('aria-pressed', 'false'); map.getCanvas().style.cursor = ''; },
+  start() { measure.on = true; measure.pts = []; measure.draw(); openPanel('measure'); map.getCanvas().style.cursor = 'crosshair'; },
+  stop() { measure.on = false; measure.pts = []; measure.draw(); map.getCanvas().style.cursor = ''; },
   add(ll) { measure.pts.push([ll.lng, ll.lat]); measure.draw(); },
   draw() {
     const p = measure.pts, f = p.map(c => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } }));
@@ -1711,7 +1904,7 @@ const camera = {
   // a MapLibre control so the buttons sit with the compass and location buttons
   control: {
     onAdd() {
-      const g = document.createElement('div'); g.className = 'maplibregl-ctrl maplibregl-ctrl-group cam-ctl';
+      const g = document.createElement('div'); g.className = 'maplibregl-ctrl maplibregl-ctrl-group cam-ctl plain';
       g.innerHTML = `<button type="button" class="cam3d" id="cam3d" title="Switch to 3D view" aria-label="Switch to 3D view">3D</button>
         <button type="button" data-cam="rotL" title="Rotate left (hold to keep turning)" aria-label="Rotate left"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.rotL}</svg></button>
         <button type="button" data-cam="rotR" title="Rotate right (hold to keep turning)" aria-label="Rotate right"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.rotR}</svg></button>
@@ -1741,11 +1934,16 @@ const camera = {
     const b = camera.btn3d; if (!b) return; const flat = map.getPitch() < 5;
     b.textContent = flat ? '3D' : '2D';
     const l = flat ? 'Switch to 3D view' : 'Back to flat, north-up view'; b.title = l; b.setAttribute('aria-label', l);
+    // the turn and move buttons only appear once the view is tilted or turned
+    const plain = flat && Math.abs(map.getBearing()) < 1; camera.el.classList.toggle('plain', plain);
+    if (plain && !$('#camPad').hidden) camera.pad(false);
+    // tilting the view brings in the real relief (unless the visitor switched it off, or data saver is on)
+    if (map.getPitch() >= 25 && !state.on.terrain && !state.terrainOff && !LITE && !nav.on && !flight.on) setToggle('terrain', true);
   },
   toggle3D() {
     cine.token++; camera.orbit(false);
     if (map.getPitch() >= 5) { map.easeTo({ pitch: 0, bearing: 0, duration: reduceMotion ? 0 : 900 }); return; }
-    if (!state.on.terrain) setToggle('terrain', true);
+    state.terrainOff = false; if (!state.on.terrain) setToggle('terrain', true);
     map.easeTo({ pitch: 60, duration: reduceMotion ? 0 : 1000 });
   },
   // a tap makes one step; holding keeps the camera moving until the finger or mouse lets go
@@ -1822,53 +2020,7 @@ const camera = {
   }
 };
 
-/* ---------- living 3D city (loaded only when zoomed in close) ---------- */
-const city = {
-  api: null, loading: null, bMin: null,
-  load() {
-    if (city.api || city.loading) return city.loading;
-    setStatus('Loading the 3D city…');
-    // the 3D drawing library comes from a second server if the first one is down
-    const three = window.__THREE ? Promise.resolve() : import('https://unpkg.com/three@0.170.0/build/three.module.min.js').catch(() => import(CDN2 + 'three@0.170.0/build/three.module.min.js')).then(m => { window.__THREE = m; });
-    city.loading = three.then(() => import('/world/city3d.js?v=' + V)).then(m => {
-      city.api = m.createCity(map, {
-        mobile: isMobile() || LITE, workerUrl: '/world/city3d-worker.js?v=' + V, demUrl: TERR, LngLat: maplibregl.LngLat, beforeId: FIRST_SYMBOL,
-        tileUrl: () => { const s = map.getSource('openmaptiles'); return s && s.tiles && s.tiles[0]; },
-        onStatus: t => { if (t) setStatus(t); else if (/3D city/.test(statusNow)) setStatus(''); },
-        onActive: on => { city.syncLayers(on); mapKey.render(); }
-      });
-      window.worldCity = city.api; city.api.setAnimate(state.cityMove); city.api.setShadows(state.cityShadows);
-      if (state.on.city) city.api.enable();
-      if (/Loading the 3D city/.test(statusNow)) setStatus('');
-      return city.api;
-    }).catch(e => {
-      console.warn('3D city', e); city.loading = null; setStatus('');
-      toast('The detailed 3D city could not load. Simple 3D buildings are shown instead.');
-    });
-    return city.loading;
-  },
-  on() { if (city.api) city.api.enable(); else if (map.getZoom() >= 12.5) city.load(); },
-  off() { if (city.api) city.api.disable(); city.syncLayers(false); },
-  // the plain block buildings step aside where the detailed city is drawn
-  syncLayers(active) {
-    const l = map.getLayer('building-3d'); if (!l) return;
-    if (city.bMin == null) city.bMin = l.minzoom || 0;
-    map.setLayerZoomRange('building-3d', city.bMin, active ? 14 : 24);
-  }
-};
-function buildingCard(b) {
-  const box = $('#bldCard'); box.hidden = false; box.style.setProperty('--mc', '#ffd23f');
-  const floors = Math.max(1, Math.round((b.height - b.minHeight) / 3.2)), dist = me ? hav([me.lng, me.lat], [b.lng, b.lat]) : null;
-  const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  $('#placeName').textContent = T('Building');
-  box.innerHTML = `<h4>${tf('About {} tall', U.h(b.height))}</h4><div class="tags"><span>${b.estimated ? 'Height estimated' : 'Height from OpenStreetMap'}</span><span>${b.pitched ? 'Pitched roof' : 'Flat roof'}</span></div><dl>
-    ${row('Floors', tf('about {}', floors))}${b.minHeight > 0 ? row('Starts at', tf('{} above the ground', U.h(b.minHeight))) : ''}
-    ${row('Footprint', metric ? `${fmtN(Math.round(b.area))} m²` : `${fmtN(Math.round(b.area * 10.764))} sq ft`)}
-    ${row('Ground level', tf('{} above sea level', U.h(b.ground)))}${dist != null ? row('From you', U.d(dist)) : ''}</dl>
-    ${b.estimated ? '<p class="fine">No height is recorded for this building in OpenStreetMap, so it is estimated from its size. Anyone can add it at openstreetmap.org.</p>' : ''}`;
-}
-
-/* ---------- flight mode: fly freely over the land and the 3D city ---------- */
+/* ---------- flight mode: fly freely over the real relief ---------- */
 // camera height above sea level in metres (getCameraAltitude can be NaN in some MapLibre builds)
 function camAlt() {
   const tr = map.transform; let a = tr.getCameraAltitude ? tr.getCameraAltitude() : NaN;
@@ -1924,7 +2076,7 @@ const flight = {
     flight.saved.handlers.forEach(k => h[k].disable());
     map.setMaxPitch(100); if (map.setCenterClampedToGround) map.setCenterClampedToGround(false);
     flight.on = true; flight.keys.clear(); flight.last = 0; flight.setMul(1);
-    if (city.api) city.api.setFlight(true);
+    locator.draw(); if (readout.ret) readout.ret.classList.remove('show');
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // Space must climb, not press a button
     document.body.classList.add('flying'); $('#flightHud').hidden = false; $('#camFly').setAttribute('aria-pressed', 'true');
     $('#fhHelp').textContent = readout.touch ? 'Left stick: fly and turn. Right stick: look around. Arrows on the right: climb and descend.'
@@ -1936,13 +2088,12 @@ const flight = {
   stop() {
     if (!flight.on) return;
     flight.on = false; cancelAnimationFrame(flight.raf); flight.keys.clear(); flight.drag = null; flight.climb = 0; Object.assign(flight.joy, { mx: 0, my: 0, lx: 0, ly: 0 });
-    if (city.api) city.api.setFlight(false);
     document.body.classList.remove('flying'); $('#flightHud').hidden = true; $('#camFly').setAttribute('aria-pressed', 'false');
     const s = flight.saved; s.handlers.forEach(k => map[k].enable()); if (map.setCenterClampedToGround) map.setCenterClampedToGround(true);
     // back to a normal tilted view of what is ahead, then restore the usual tilt limit
     const tr = map.transform, cl = tr.getCameraLngLat(), alt = camAlt(), p = Math.min(70, flight.pitch);
     try { map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation(cl, alt, flight.bearing, p, 0)); } catch (e) { map.jumpTo({ pitch: p }); }
-    map.setMaxPitch(s.maxPitch); groundFixedAt = ''; groundCheck();
+    map.setMaxPitch(s.maxPitch); groundFixedAt = ''; groundCheck(); locator.draw();
   },
   frame(t) {
     if (!flight.on) return;
@@ -1987,7 +2138,7 @@ const KEYS = {
   wind: () => {
     const n = k => metric ? k : Math.round(k / 1.609), u = metric ? 'km/h' : 'mph', b = WIND_COL.map(x => x[0]);
     const labels = b.map((v, i) => i === 0 ? tf('under {}', n(v)) : i === b.length - 1 ? tf('over {}', n(b[i - 1])) : `${n(b[i - 1])}–${n(v)}`);
-    return { t: tf('Wind speed ({})', u), h: kChips(WIND_COL.map((x, i) => [x[1], labels[i]]), 'lines'), n: map.getZoom() > WIND_MAXZ ? 'Zoom out to see the moving streaks.' : 'Streaks pause while the map moves.' };
+    return { t: tf('Wind speed ({})', u), h: kChips(WIND_COL.map((x, i) => [x[1], labels[i]]), 'lines'), n: windHidden() ? 'Zoom out and look straight down to see the moving streaks.' : 'Streaks pause while the map moves.' };
   },
   wxmap: () => {
     const v = WXV[state.wxVar], st = v.stops, mid = st[Math.floor(st.length / 2)][0];
@@ -2029,15 +2180,13 @@ const KEYS = {
     if (v === 'soc') return { t: 'Organic carbon in topsoil', h: kBar(['#fbf9f9', '#dbceca', '#b69d95', '#926b60', '#724032'], ['None', '30 g/kg', '450 g/kg']), n: 'The scale is uneven: most farmland is in the lighter half.' };
     return { t: 'Soil pH', h: kBar(['#f0f63d', '#e0e41b', '#a5db36', '#54b93a', '#36ad31', '#2c9840', '#34b07a', '#1bc1c7', '#0fccd9'], ['3.5 acid', '7 neutral', '9 alkaline']) };
   },
-  city: () => ({ t: 'Living 3D city', h: kChips([['#e3d6b8', 'Buildings: real shapes and heights from OpenStreetMap, estimated where none is recorded'], ['#4f7a3a', 'Trees: woods, parks and streets on the map'], ['#2456a6', 'Cars, buses, trucks, trains, trams and boats: simulated, not live positions'], ['#2b6cb0', 'Cranes, containers and ships: drawn where the map shows a quay beside industry']], 'wide'),
-    n: 'Light, shadows and lit windows follow the real sun right now. Tap a building for its height, or press the plane button to fly.' }),
   m3d: () => ({ t: 'Mine features (OpenStreetMap)', h: kChips(Object.entries(M3D).filter(([k]) => m3dInfo.kinds.includes(k)).map(([, [l, c]]) => [c, l])) + '<button type="button" class="chip kclear" data-kclear>Hide mine features</button>' })
 };
 const mapKey = {
-  open: LS.get('keyOpen', !isMobile()), html: '',
+  open: false, html: '',
   render() {
     const box = $('#mapKey'); if (!box || !map) return;
-    const items = DEFS.filter(d => state.on[d.id] && KEYS[d.id] && (d.id !== 'city' || (city.api && city.api.active))).map(d => KEYS[d.id]());
+    const items = DEFS.filter(d => state.on[d.id] && KEYS[d.id]).map(d => KEYS[d.id]());
     if (m3dInfo.kinds.length) items.push(KEYS.m3d());
     box.hidden = !items.length; if (!items.length) { mapKey.html = ''; return; }
     const html = items.map(k => `<div class="ke"><b>${esc(k.t)}</b>${k.h}${k.n ? kNote(k.n) : ''}</div>`).join('');
@@ -2054,7 +2203,7 @@ const mapKey = {
     if (isFinite(top)) box.style.maxHeight = Math.max(110, Math.round(top - box.getBoundingClientRect().top - 10)) + 'px';
   },
   setOpen(v, quiet) {
-    mapKey.open = !!v; if (!quiet) LS.set('keyOpen', mapKey.open);
+    mapKey.open = !!v;
     $('#mapKey').classList.toggle('open', mapKey.open); $('#mapKeyHead').setAttribute('aria-expanded', String(mapKey.open));
     if (mapKey.open && isMobile() && !quiet && !$('#camPad').hidden) camera.pad(false);
   },
@@ -2071,7 +2220,7 @@ function bindMap() {
   map.on('movestart', e => {
     if (!e.originalEvent) return; cine.token++;
     // the first time the visitor moves the map: the welcome sheet steps aside and the live readout appears
-    if (!readout.armed) { readout.armed = true; if (readout.active && readout.touch) readout.onCenter(); }
+    readout.armed = true;
     if (ui.auto) { ui.auto = false; if (isMobile()) closePanel('discover'); }
   });
   map.on('click', e => {
@@ -2085,42 +2234,47 @@ function bindMap() {
     if (f && f.layer.id === 'mines-pt') { openPlace({ lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }, { mine: f.properties, title: f.properties.n }); return; }
     if (f && f.layer.id === 'volc') { openPlace({ lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }, { volcano: f.properties, title: f.properties.n }); return; }
     if (!$('#route').hidden && !nav.on && (!rt.from || !rt.to)) { setWp(rt.from ? 'to' : 'from', { lng: e.lngLat.lng, lat: e.lngLat.lat, label: fmtLL(e.lngLat.lng, e.lngLat.lat) }); return; }
-    const b = city.api && city.api.active ? city.api.pick(e.point) : null;
-    if (b) { openPlace({ lng: b.lng, lat: b.lat }, { building: b }); return; }
     readout.armed = true; openPlace(e.lngLat);
   });
   ['mines-cl', 'mines-pt', 'volc', 'route-alt'].forEach(id => { map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; }); map.on('mouseleave', id, () => { map.getCanvas().style.cursor = measure.on ? 'crosshair' : ''; }); });
 }
 
 /* ---------- UI wiring ---------- */
-/* ---------- showcases: one tap from the welcome sheet to the best sights ---------- */
+/* ---------- wonders: one tap from the Explore sheet to the great sights of the Earth, in real 3D ---------- */
+const TOUR_GROUPS = [['africa', 'Africa'], ['world', 'Around the world'], ['planet', 'The living planet']];
 const TOURS = [
-  { id: 'paris', t: 'Fly over Paris', s: 'A living city in 3D, with flight mode', cam: { center: [2.2950, 48.8566], zoom: 15.6, pitch: 64, bearing: -32 }, fly: true },
-  { id: 'ouaga', t: 'Ouagadougou in 3D', s: 'Every building, with moving traffic', cam: { center: [-1.5236, 12.3703], zoom: 16, pitch: 60, bearing: 24 } },
-  { id: 'abidjan', t: 'The port of Abidjan', s: 'Ships, cranes and containers at work', cam: { center: [-4.0236, 5.3010], zoom: 16.2, pitch: 62, bearing: -24 } },
-  { id: 'wind', t: 'Wind and weather, live', s: 'The whole planet, right now', cam: { center: [-4, 14], zoom: [1.2, 2.1], pitch: 0, bearing: 0 }, on: ['globe', 'wind', 'wxmap'], off: ['citylights', 'nightlights', 'photo'], wxVar: 'temp' },
-  { id: 'night', t: 'The Earth at night', s: 'City lights seen from space', cam: { center: [12, 30], zoom: [1.4, 2.4], pitch: 0, bearing: 0 }, on: ['globe', 'citylights'], off: ['wind', 'wxmap', 'daynight', 'photo'] },
-  { id: 'kili', t: 'Kilimanjaro in 3D', s: 'The highest mountain in Africa', v3d: [[37.355, -3.066], 11.4] },
-  { id: 'mine', t: 'A giant open-pit mine', s: 'Bingham Canyon, United States', v3d: [[-112.15, 40.523], 12.8] },
-  { id: 'etna', t: 'Etna, an active volcano', s: 'Sicily, Italy', v3d: [[14.995, 37.751], 11.8], on: ['volcanoes'] }
+  { id: 'kili', g: 'africa', t: 'Kilimanjaro', s: () => tf('Tanzania · {}, the roof of Africa', U.h(5895)), cam: { center: [37.355, -3.066], zoom: 11.4, pitch: 62, bearing: -155 } },
+  { id: 'banfora', g: 'africa', t: 'The Banfora cliffs', s: () => 'Burkina Faso · sandstone cliffs, waterfalls and domes above the sugar cane fields', cam: { center: [-4.7972, 10.733], zoom: 12.6, pitch: 62, bearing: -45 } },
+  { id: 'vicfalls', g: 'africa', t: 'Victoria Falls', s: () => tf('Zambia and Zimbabwe · {} high, {} wide', U.h(108), U.d(1700)), cam: { center: [25.857, -17.927], zoom: 13.7, pitch: 56, bearing: -8 } },
+  { id: 'richat', g: 'africa', t: 'The Eye of the Sahara', s: () => tf('Mauritania · rings of rock {} across', U.d(40000)), cam: { center: [-11.401, 21.124], zoom: 9.6, pitch: 38, bearing: 0 } },
+  { id: 'tablemtn', g: 'africa', t: 'Table Mountain', s: () => tf('South Africa · {} above Cape Town', U.h(1085)), cam: { center: [18.413, -33.953], zoom: 12.5, pitch: 66, bearing: 172 } },
+  { id: 'ngoro', g: 'africa', t: 'Ngorongoro Crater', s: () => tf('Tanzania · an old volcano {} across, full of wildlife', U.d(19000)), cam: { center: [35.588, -3.175], zoom: 10.9, pitch: 54, bearing: 20 } },
+  { id: 'everest', g: 'world', t: 'Mount Everest', s: () => tf('Nepal and China · {}, the top of the world', U.h(8849)), cam: { center: [86.925, 27.988], zoom: 12, pitch: 68, bearing: 35 } },
+  { id: 'canyon', g: 'world', t: 'The Grand Canyon', s: () => tf('United States · up to {} deep', U.h(1800)), cam: { center: [-112.1, 36.1], zoom: 12.2, pitch: 66, bearing: 12 } },
+  { id: 'matterhorn', g: 'world', t: 'The Matterhorn', s: () => tf('Switzerland and Italy · {}', U.h(4478)), cam: { center: [7.6585, 45.9766], zoom: 12.6, pitch: 68, bearing: 235 } },
+  { id: 'fuji', g: 'world', t: 'Mount Fuji', s: () => tf('Japan · {}, a sleeping volcano', U.h(3776)), cam: { center: [138.7274, 35.3606], zoom: 11.6, pitch: 64, bearing: 180 } },
+  { id: 'etna', g: 'world', t: 'Etna', s: () => 'Italy · the most active volcano in Europe', cam: { center: [14.995, 37.751], zoom: 11.8, pitch: 62, bearing: -35 }, on: ['volcanoes'] },
+  { id: 'fjord', g: 'world', t: 'Geirangerfjord', s: () => tf('Norway · sea water between walls {} high', U.h(1400)), cam: { center: [7.115, 62.105], zoom: 12.1, pitch: 63, bearing: 98 } },
+  { id: 'uluru', g: 'world', t: 'Uluru', s: () => tf('Australia · one rock, {} above the desert', U.h(348)), cam: { center: [131.0369, -25.3444], zoom: 13.4, pitch: 62, bearing: -30 } },
+  { id: 'mine', g: 'world', t: 'Bingham Canyon mine', s: () => tf('United States · a pit {} wide and {} deep', U.d(4000), U.h(1200)), cam: { center: [-112.15, 40.523], zoom: 12.8, pitch: 62, bearing: -35 } },
+  { id: 'wind', g: 'planet', t: 'Wind and weather, live', s: () => 'The whole planet, right now', cam: { center: [-4, 14], zoom: [1.2, 2.1], pitch: 0, bearing: 0 }, on: ['globe', 'wind', 'wxmap'], off: ['citylights', 'nightlights', 'photo'], wxVar: 'temp' },
+  { id: 'night', g: 'planet', t: 'The Earth at night', s: () => 'City lights seen from space', cam: { center: [12, 30], zoom: [1.4, 2.4], pitch: 0, bearing: 0 }, on: ['globe', 'citylights'], off: ['wind', 'wxmap', 'daynight', 'photo'] }
 ];
+// layers that would hide the ground are switched off before flying to a place
+const COVERS = ['wxmap', 'radar', 'photo', 'citylights', 'nightlights', 'geo', 'landcover', 'ndvi', 'soilm', 'soil', 'snow', 'seaice', 'relief'];
 function runTour(id) {
   const t = TOURS.find(x => x.id === id); if (!t) return;
   ui.auto = false; readout.armed = true;
   if (flight.on) flight.stop();
   PANELS.forEach(p => { if (isMobile() || p === 'info') closePanel(p, p !== 'info'); });
-  (t.off || []).forEach(k => { if (state.on[k]) setToggle(k, false); });
+  const place3d = t.g !== 'planet';
+  (place3d ? COVERS : t.off || []).forEach(k => { if (state.on[k]) setToggle(k, false); });
   (t.on || []).forEach(k => { if (!state.on[k]) setToggle(k, true); });
   if (t.wxVar && state.wxVar !== t.wxVar) { state.wxVar = t.wxVar; LS.set('wxVar', t.wxVar); $('#wxVar').value = t.wxVar; wxData.emit(); }
-  if (t.v3d) { view3D(t.v3d[0], t.v3d[1], true); return; }
-  if (t.fly || t.id === 'ouaga' || t.id === 'abidjan') { if (!state.on.city) setToggle('city', true); if (state.base === 'topo' || state.base === 'dark') setBase('satellite'); }
-  const c = t.cam, zoom = Array.isArray(c.zoom) ? c.zoom[isMobile() ? 0 : 1] : c.zoom;
-  flyCine({ center: c.center, zoom, pitch: c.pitch, bearing: c.bearing }, !t.fly && zoom > 8);
-  if (t.fly) {
-    const tk = cine.token; toast('Arriving over Paris. Flight mode starts by itself: use the sticks or the keys to fly.', 6000);
-    const start = () => { if (tk === cine.token && !flight.on) setTimeout(() => { if (tk === cine.token && !flight.on) flight.start(); }, 900); };
-    if (reduceMotion) start(); else map.once('moveend', start);
-  }
+  if (place3d) { if (state.base !== 'satellite') setBase('satellite'); state.terrainOff = false; if (!state.on.terrain) setToggle('terrain', true); }
+  const c = t.cam, zoom = Array.isArray(c.zoom) ? c.zoom[isMobile() ? 0 : 1] : c.zoom - (isMobile() ? 0.5 : 0);
+  flyCine({ center: c.center, zoom, pitch: c.pitch, bearing: c.bearing }, place3d);
+  toast(`${T(t.t)} · ${T(t.s())}`, 7000);
 }
 /* ---------- share: a link that reopens this exact view (base map, layers, camera, and the place if one is open) ---------- */
 function shareUrl(what) {
@@ -2147,12 +2301,15 @@ const ui = {
     metric = m; LS.set('metric', metric); ui.units(); if (scale) scale.setUnit(metric ? 'metric' : 'imperial');
     if (lastWx && !$('#info').hidden) renderWeather(lastWx); if (!$('#fc').hidden) renderForecast();
     wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw(); mapKey.render();
+    if (map.getLayer('peaks')) map.setLayoutProperty('peaks', 'text-field', peakText());
+    readout.hTxt = ''; readout.hKey = ''; readout.again(); $('#tours').innerHTML = ''; if (!$('#discover').hidden) ui.tours();
     if (map.getSource('contours')) { map.getSource('contours').setTiles([contourUrl()]); map.setLayoutProperty('contour-labels', 'text-field', ['concat', ['number-format', ['get', 'ele'], {}], metric ? ' m' : ' ft']); }
   },
   setLang(l) { if (l === LANG) return; LS.set('lang', l); location.reload(); },
   tours() {
     const box = $('#tours'); if (box.childElementCount) return;
-    box.innerHTML = TOURS.map(t => `<button type="button" class="tour" data-tour="${t.id}"><img src="/world/img/${t.id}.webp?v=1" alt="" width="320" height="200" loading="lazy" decoding="async"><b>${esc(T(t.t))}</b><small>${esc(T(t.s))}</small></button>`).join('');
+    const card = t => `<button type="button" class="tour" data-tour="${t.id}"><img src="/world/img/${t.id}.webp?v=2" alt="" width="320" height="200" loading="lazy" decoding="async"><b>${esc(T(t.t))}</b><small>${esc(T(t.s()))}</small></button>`;
+    box.innerHTML = TOUR_GROUPS.map(([g, name]) => `<h3>${name}</h3><div class="tours">${TOURS.filter(t => t.g === g).map(card).join('')}</div>`).join('');
   },
   discover(open) { if (open) { ui.tours(); openPanel('discover'); $('#discover').scrollTop = 0; } else closePanel('discover'); },
   // after the loading screen: follow a shared link, or greet a first-time visitor
@@ -2175,10 +2332,12 @@ function bindUI() {
   $('#shareBtn').addEventListener('click', () => share('view'));
   $('#sharePlace').addEventListener('click', () => share('place'));
   $('#moreMeasure').addEventListener('click', () => { closePanel('more'); measure.start(); });
+  $('#moreRoute').addEventListener('click', () => { closePanel('more'); openPanel('route'); if (!rt.from) myLocation().then(p => { if (!rt.from) setWp('from', p); }).catch(() => {}); });
+  $('#layersReset').addEventListener('click', layersUI.reset);
   $('#liteTg').checked = LITE;
   $('#liteTg').addEventListener('change', e => {
     LS.set('lite', e.target.checked);
-    if (e.target.checked) { state.on.wind = false; LS.set('on', state.on); LS.set('cityShadows', false); }
+    if (e.target.checked) { state.on.wind = false; LS.set('on', state.on); }
     location.reload();
   });
   attachAC($('#q'), $('#results'), it => { $('#q').value = it.title; $('#clearQ').hidden = false; openPlace({ lng: it.lng, lat: it.lat }, { title: it.title, address: it.address, kind: it.kind }); goTo(it); });
@@ -2195,7 +2354,6 @@ function bindUI() {
   $$('[data-mode]').forEach(b => b.addEventListener('click', () => { rt.mode = b.dataset.mode; $$('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); computeRoute(true); }));
   $('#navStart').addEventListener('click', () => nav.start()); $('#navStop').addEventListener('click', () => nav.stop());
   $('#routeClear').addEventListener('click', clearRoute);
-  $('#routeBtn').addEventListener('click', () => { if ($('#route').hidden) { openPanel('route'); if (!rt.from) myLocation().then(p => { if (!rt.from) setWp('from', p); }).catch(() => {}); } else closePanel('route'); });
   $('#goHere').addEventListener('click', async () => {
     openPanel('route'); setWp('to', { lng: place.lng, lat: place.lat, label: place.title || fmtLL(place.lng, place.lat) });
     if (!rt.from) { try { setWp('from', await myLocation()); } catch (e) { $('#from').focus(); } }
@@ -2210,14 +2368,10 @@ function bindUI() {
   $$('[data-tsrc]').forEach(b => b.addEventListener('click', () => timeTravel.setSrc(b.dataset.tsrc)));
   $('#timeSlider').addEventListener('input', debounce(timeTravel.show, 120));
   $('#timeFade').addEventListener('input', () => { if (map.getLayer('b-hist')) map.setPaintProperty('b-hist', 'raster-opacity', 1 - +$('#timeFade').value / 100); });
-  $('#measureBtn').addEventListener('click', () => measure.on ? closePanel('measure') : measure.start());
   $('#measureUndo').addEventListener('click', () => { measure.pts.pop(); measure.draw(); });
   $('#measureClear').addEventListener('click', () => { measure.pts = []; measure.draw(); });
   $$('[data-close]').forEach(b => b.addEventListener('click', () => closePanel(b.dataset.close)));
   $$('[data-grab]').forEach(g => g.addEventListener('click', () => document.getElementById(g.dataset.grab).classList.toggle('peek')));
-  $('#cityMove').checked = state.cityMove; $('#cityShadow').checked = state.cityShadows;
-  $('#cityMove').addEventListener('change', e => { state.cityMove = e.target.checked; LS.set('cityMove', state.cityMove); if (city.api) city.api.setAnimate(state.cityMove); });
-  $('#cityShadow').addEventListener('change', e => { state.cityShadows = e.target.checked; LS.set('cityShadows', state.cityShadows); if (city.api) city.api.setShadows(state.cityShadows); });
   $('#radarPlay').addEventListener('click', radar.toggle);
   $('#radarSlider').addEventListener('input', e => radar.show(+e.target.value));
   $('#wxVar').addEventListener('change', e => { state.wxVar = e.target.value; LS.set('wxVar', state.wxVar); wxData.emit(); });
@@ -2238,8 +2392,6 @@ function bindUI() {
     const open = PANELS.filter(p => !document.getElementById(p).hidden);
     if (open.length) closePanel(open[open.length - 1]); else if (!$('#camPad').hidden) camera.pad(false);
   });
-  const tick = () => { const n = new Date(); $('#clock').textContent = tf('{} local · {} UTC', clockTime(n), String(n.getUTCHours()).padStart(2, '0') + ':' + String(n.getUTCMinutes()).padStart(2, '0')); };
-  tick(); setInterval(tick, 30000);
 }
 
 /* ---------- start: language first, then the page controls, then the map ---------- */

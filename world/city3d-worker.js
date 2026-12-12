@@ -1,11 +1,11 @@
-/* World explorer, living 3D city: background worker.
+/* Dounya Explorer, living 3D city: background worker.
    Reads one OpenFreeMap vector tile (zoom 14) and the matching elevation tile, then builds
    buildings with roofs and window data, bridge decks, trees, and the road, rail and water paths
    that the traffic simulation drives on. It also lays out ports (quays, cranes, container yards,
    ships) and airport aprons (parked aircraft). Everything is in metres, east = +x, north = +y,
    measured from the tile's north-west corner. */
 'use strict';
-importScripts('https://unpkg.com/earcut@2.2.4/dist/earcut.min.js');
+try { importScripts('https://unpkg.com/earcut@2.2.4/dist/earcut.min.js'); } catch (e) { importScripts('https://cdn.jsdelivr.net/npm/earcut@2.2.4/dist/earcut.min.js'); }
 
 const EXT = 4096, CS = 3;
 const td = new TextDecoder();

@@ -1,7 +1,9 @@
-/* World explorer: globe, maps, terrain, live weather, space layers, mines, volcanoes,
-   search, directions with GPS navigation, time travel and forecasts. */
+/* Dounya Explorer: globe, maps, terrain, live weather, space layers, mines, volcanoes,
+   search, directions with GPS navigation, time travel, forecasts, living 3D city and flight mode.
+   In English and French. */
 {
 'use strict';
+const V = '20261213'; // version tag on the site's own files, so a new release is never mixed with cached old files
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -25,29 +27,108 @@ async function getText(url, timeout = 15000) {
 }
 let toastT;
 function toast(msg, ms = 3800) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms); }
-const setStatus = m => { $('#statusMsg').textContent = m || ''; };
+let statusNow = '';
+const setStatus = m => { statusNow = m || ''; $('#statusMsg').textContent = statusNow; };
 const RAD = Math.PI / 180;
+
+/* ---------- language: English or French ----------
+   index.html picks the language before anything is drawn. English is written in this file; French is a
+   word list (lang-fr.js) downloaded only by French visitors. Fixed texts on the page are swapped by a
+   small watcher (i18n); texts built with numbers or names inside go through T() and tf(). */
+const LANG = document.documentElement.lang === 'fr' ? 'fr' : 'en';
+const NAVL = navigator.language || '';
+const LOC = LANG === 'fr' ? (/^fr/i.test(NAVL) ? NAVL : 'fr-FR') : (/^en/i.test(NAVL) ? NAVL : 'en-GB');
+const i18n = {
+  d: null, mod: null, done: new WeakMap(), obs: null,
+  SKIP: 'script,style,[data-notr],.maplibregl-canvas-container,.maplibregl-marker,.maplibregl-ctrl-attrib-inner',
+  ATTRS: ['title', 'aria-label', 'placeholder'],
+  async load() {
+    if (LANG !== 'fr') return;
+    try { const m = await import('/world/lang-fr.js?v=' + V); i18n.mod = m; i18n.d = m.default; }
+    catch (e) { console.warn('language file', e); i18n.d = null; }
+  },
+  // one text: the words are looked up, the spaces around them are kept
+  tx(s, key) {
+    const d = i18n.d; if (!d || !s) return s;
+    const c = s.trim(); if (!c || !/[A-Za-z]/.test(c)) return s;
+    const v = d[key || c]; if (v == null) return s;
+    const at = s.indexOf(c); return s.slice(0, at) + v + s.slice(at + c.length);
+  },
+  node(n) {
+    const v = n.nodeValue; if (i18n.done.get(n) === v) return;
+    const p = n.parentElement; if (!p || p.closest(i18n.SKIP)) return;
+    const t = i18n.tx(v, p.dataset.tk); i18n.done.set(n, t); if (t !== v) n.nodeValue = t;
+  },
+  attrs(e) { for (const a of i18n.ATTRS) { const v = e.getAttribute(a); if (v) { const t = i18n.tx(v); if (t !== v) e.setAttribute(a, t); } } },
+  walk(root) {
+    if (root.nodeType === 3) { i18n.node(root); return; }
+    if (root.nodeType !== 1 || root.closest(i18n.SKIP)) return;
+    i18n.attrs(root);
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: n => n.nodeType === 1 && n.matches(i18n.SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    for (let n = w.nextNode(); n; n = w.nextNode()) { if (n.nodeType === 3) i18n.node(n); else i18n.attrs(n); }
+  },
+  start() {
+    if (!i18n.d) return;
+    document.title = T('Dounya Explorer · The whole Earth, live and in 3D');
+    i18n.walk(document.body);
+    i18n.obs = new MutationObserver(list => {
+      for (const m of list) {
+        if (m.type === 'childList') m.addedNodes.forEach(i18n.walk);
+        else if (m.type === 'characterData') i18n.node(m.target);
+        else if (m.target.nodeType === 1 && !m.target.closest(i18n.SKIP)) i18n.attrs(m.target);
+      }
+    });
+    i18n.obs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: i18n.ATTRS });
+  }
+};
+// T('Rain') gives the French word when French is on. 'Now|short' names one use of a word that needs its own translation.
+const T = s => { const v = i18n.d && i18n.d[s]; return v != null ? v : (s.indexOf('|') < 0 ? s : s.slice(0, s.indexOf('|'))); };
+// tf('{} above sea level', '300 m') fills the gaps in order, after translating the sentence
+const tf = (s, ...a) => { let i = 0; return T(s).replace(/\{\}/g, () => a[i++]); };
+const fx = (n, d) => LANG === 'fr' ? n.toFixed(d).replace('.', ',') : n.toFixed(d);
+const fmtN = n => n.toLocaleString(LOC);
+const clockTime = d => d.toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
+
+/* ---------- data saver: fewer effects and less data on modest phones and slow connections ---------- */
+const conn = navigator.connection || {};
+const LITE_AUTO = (navigator.deviceMemory > 0 && navigator.deviceMemory <= 2) || !!conn.saveData || /^(slow-2g|2g|3g)$/.test(conn.effectiveType || '');
+const LITE = LS.get('lite', null) == null ? LITE_AUTO : !!LS.get('lite', false);
+
+/* ---------- the map library comes from a second server if the first one is down ---------- */
+const CDN2 = 'https://cdn.jsdelivr.net/npm/';
+const loadScript = (src, ms = 20000) => new Promise((res, rej) => {
+  const s = document.createElement('script'), t = setTimeout(() => rej(new Error('slow ' + src)), ms);
+  s.src = src; s.onload = () => { clearTimeout(t); res(); }; s.onerror = () => { clearTimeout(t); rej(new Error('failed ' + src)); };
+  document.head.appendChild(s);
+});
+async function ensureLibs() {
+  if (!window.maplibregl) await loadScript(CDN2 + 'maplibre-gl@5.24.0/dist/maplibre-gl.js');
+  if (!window.mlcontour) await loadScript(CDN2 + 'maplibre-contour@0.2.0/dist/index.min.js', 8000).catch(() => {}); // contour lines are optional
+}
 const isMobile = () => matchMedia('(max-width:640px)').matches;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- units & formatting ---------- */
-let metric = LS.get('metric', true);
+let metric = LS.get('metric', !/^en-US$/i.test(NAVL)); // miles and °F by default only for visitors from the United States
 const U = {
   t: c => c == null ? '--' : Math.round(metric ? c : c * 9 / 5 + 32) + '°',
   d: m => {
     if (m == null || isNaN(m)) return '--';
-    if (metric) return m < 950 ? Math.round(m / 10) * 10 + ' m' : (m < 9950 ? (m / 1000).toFixed(1) : Math.round(m / 1000).toLocaleString()) + ' km';
-    const mi = m / 1609.34; return mi < 0.19 ? Math.round(m * 3.28084 / 10) * 10 + ' ft' : (mi < 10 ? mi.toFixed(1) : Math.round(mi).toLocaleString()) + ' mi';
+    if (metric) return m < 950 ? Math.round(m / 10) * 10 + ' m' : (m < 9950 ? fx(m / 1000, 1) : fmtN(Math.round(m / 1000))) + ' km';
+    const mi = m / 1609.34; return mi < 0.19 ? Math.round(m * 3.28084 / 10) * 10 + ' ft' : (mi < 10 ? fx(mi, 1) : fmtN(Math.round(mi))) + ' mi';
   },
-  h: m => m == null ? '--' : (metric ? Math.round(m).toLocaleString() + ' m' : Math.round(m * 3.28084).toLocaleString() + ' ft'),
+  h: m => m == null ? '--' : (metric ? fmtN(Math.round(m)) + ' m' : fmtN(Math.round(m * 3.28084)) + ' ft'),
   w: k => k == null ? '--' : (metric ? Math.round(k) + ' km/h' : Math.round(k / 1.609) + ' mph'),
-  p: mm => mm == null ? '--' : (metric ? (mm < 10 ? mm.toFixed(1) : Math.round(mm)) + ' mm' : (mm / 25.4).toFixed(2) + ' in'),
-  vis: m => m == null ? '--' : (metric ? (m >= 10000 ? Math.round(m / 1000) + ' km' : (m / 1000).toFixed(1) + ' km') : (m / 1609.34).toFixed(1) + ' mi')
+  p: mm => mm == null ? '--' : (metric ? (mm < 10 ? fx(mm, 1) : Math.round(mm)) + ' mm' : fx(mm / 25.4, 2) + ' in'),
+  vis: m => m == null ? '--' : (metric ? (m >= 10000 ? Math.round(m / 1000) + ' km' : fx(m / 1000, 1) + ' km') : fx(m / 1609.34, 1) + ' mi')
 };
 const dur = s => { if (s == null) return '--'; s = Math.round(s / 60); if (s < 60) return s + ' min'; const h = Math.floor(s / 60); return h + ' h ' + String(s % 60).padStart(2, '0') + ' min'; };
-const compass = d => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
-const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const FR = LANG === 'fr';
+const POINTS = FR ? ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSO','SO','OSO','O','ONO','NO','NNO'] : ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const compass = d => POINTS[Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+const WEST = FR ? 'O' : 'W';
+const DAYS = FR ? ['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'] : ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const MONTHS = FR ? ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'] : ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const dayName = iso => DAYS[new Date(iso.slice(0, 10) + 'T12:00:00Z').getUTCDay()];
 const dayLabel = iso => { const d = new Date(iso.slice(0, 10) + 'T12:00:00Z'); return DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()]; };
 const hh = iso => iso.slice(11, 16);
@@ -84,10 +165,15 @@ const BASES = {
   topo: { name: 'Topo', sw: 'repeating-radial-gradient(circle at 30% 60%,#efe7c9 0 4px,#c2ae7e 5px 6px)' },
   dark: { name: 'Night', sw: 'radial-gradient(circle at 70% 30%,#ffd27a 0 2px,transparent 3px),linear-gradient(135deg,#0b0f1a,#1d2433)' }
 };
+// a shared link can carry the view: ?b=base map, ?l=layers that are on, ?p=a place to open, ?tour=a showcase to play
+const QS = new URLSearchParams(location.search);
+const linked = { base: BASES[QS.get('b')] ? QS.get('b') : null, on: QS.get('l') != null ? QS.get('l').split('.').filter(Boolean) : null, place: QS.get('p'), tour: QS.get('tour'), hash: location.hash.length > 1 };
+if (QS.get('lang')) LS.set('lang', LANG);
+if (location.search) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {} }
 const state = {
-  base: LS.get('base', 'satellite'),
-  on: Object.assign({ globe: true, buildings: true, city: true, labels: true, daynight: true, wind: true, readout: true }, LS.get('on', {})),
-  cityMove: LS.get('cityMove', true), cityShadows: LS.get('cityShadows', !matchMedia('(max-width:640px)').matches),
+  base: linked.base || LS.get('base', 'satellite'),
+  on: linked.on ? Object.fromEntries(linked.on.map(k => [k, true])) : Object.assign({ globe: true, buildings: true, city: true, labels: true, daynight: true, wind: !LITE, readout: true }, LS.get('on', {})),
+  cityMove: LS.get('cityMove', true), cityShadows: LS.get('cityShadows', !LITE && !matchMedia('(max-width:640px)').matches),
   wxVar: LS.get('wxVar', 'temp'), soilVar: LS.get('soilVar', 'wrb'), ttKey: LS.get('tomtom', ''),
   satDate: yesterday(), spaceOp: LS.get('spaceOp', 85)
 };
@@ -95,9 +181,12 @@ let HAS_VECTOR = true, vecLayers = [], ANCHOR, FIRST_SYMBOL;
 let map;
 
 /* ---------- style ---------- */
+let BG_ID = null, BG_MAP = '#f8f4f0';
+const bgColor = () => state.base === 'satellite' ? '#0c2238' : state.base === 'dark' ? '#0e0e10' : BG_MAP;
 async function buildStyle() {
   let s = null;
-  try { s = await getJSON('https://tiles.openfreemap.org/styles/liberty', { timeout: 12000 }); } catch (e) { s = null; }
+  try { s = window.__style ? await Promise.race([window.__style, new Promise(r => setTimeout(r, 12000, null))]) : null; } catch (e) { s = null; }
+  if (!s || !Array.isArray(s.layers)) { try { s = await getJSON('https://tiles.openfreemap.org/styles/liberty', { timeout: 12000 }); } catch (e) { s = null; } }
   if (!s || !Array.isArray(s.layers)) {
     HAS_VECTOR = false;
     s = { version: 8, glyphs: 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf',
@@ -105,6 +194,9 @@ async function buildStyle() {
       layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#dfe6ee' } }, { id: 'osm', type: 'raster', source: 'osm', layout: { visibility: 'none' } }] };
   }
   vecLayers = HAS_VECTOR ? s.layers.filter(l => l.type !== 'background') : [];
+  // behind the pictures: dark under the satellite and night maps, so a tile that is still loading is not a white square
+  const bg = s.layers.find(l => l.type === 'background');
+  if (bg) { BG_ID = bg.id; BG_MAP = (bg.paint && bg.paint['background-color']) || '#f8f4f0'; bg.paint = Object.assign({}, bg.paint, { 'background-color': bgColor() }); }
   // some buildings have no recorded height; treat those as 0 instead of failing the style check
   const b3 = s.layers.find(l => l.id === 'building-3d');
   if (b3 && b3.paint) { b3.paint['fill-extrusion-height'] = ['coalesce', ['get', 'render_height'], 0]; b3.paint['fill-extrusion-base'] = ['coalesce', ['get', 'render_min_height'], 0]; }
@@ -116,14 +208,28 @@ async function buildStyle() {
     topo: { type: 'raster', tiles: ['https://tile.opentopomap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 17, attribution: 'Map style © OpenTopoMap (CC-BY-SA), SRTM' },
     darkbase: { type: 'raster', tiles: ['a', 'b', 'c', 'd'].map(sd => `https://${sd}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png`), tileSize: 256, maxzoom: 19, attribution: '© CARTO © OpenStreetMap contributors' }
   });
+  // the first picture drawn is already the chosen base map, so nothing is downloaded only to be hidden again
+  const vis = v => v ? 'visible' : 'none', b = state.base;
+  for (const l of vecLayers) { l.layout = Object.assign({}, l.layout, { visibility: vis(layerVis(l)) }); }
+  if (!HAS_VECTOR) s.layers[1].layout.visibility = vis(b === 'map');
+  // place names in French where the map has them
+  if (FR) for (const l of vecLayers) { const f = l.layout['text-field']; if (Array.isArray(f) && JSON.stringify(f).includes('name')) l.layout['text-field'] = ['case', ['has', 'name:fr'], ['get', 'name:fr'], f]; }
   s.layers.splice(1, 0,
-    { id: 'b-sat', type: 'raster', source: 'sat', layout: { visibility: 'none' } },
-    { id: 'b-topo', type: 'raster', source: 'topo', layout: { visibility: 'none' } },
-    { id: 'b-dark', type: 'raster', source: 'darkbase', layout: { visibility: 'none' } });
+    { id: 'b-sat', type: 'raster', source: 'sat', layout: { visibility: vis(b === 'satellite') } },
+    { id: 'b-topo', type: 'raster', source: 'topo', layout: { visibility: vis(b === 'topo') } },
+    { id: 'b-dark', type: 'raster', source: 'darkbase', layout: { visibility: vis(b === 'dark') } });
   if (state.on.globe) s.projection = { type: 'globe' };
   s.sky = { 'sky-color': '#5b9be0', 'horizon-color': '#cfe4f7', 'fog-color': '#e8f1fa', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.75,
     'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] };
   return s;
+}
+// which street-map layers show on each base map: all on the map, only lines and names over the satellite view
+function layerVis(l) {
+  const b = state.base;
+  if (l.id === 'building-3d') return !!state.on.buildings;
+  if (b === 'map') return true;
+  if (b === 'satellite') return !(l.type === 'fill' || l.type === 'raster' || (l['source-layer'] === 'waterway' && l.type === 'line')) && !!state.on.labels;
+  return false;
 }
 const setVis = (id, v) => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none'); };
 function addLayer(l, before) { if (map.getLayer(l.id)) return; map.addLayer(l, before && map.getLayer(before) ? before : undefined); }
@@ -135,15 +241,9 @@ function addRaster(id, tiles, maxzoom, attribution, opacity = 0.85, before = 'sl
 function applyBase() {
   const b = state.base;
   setVis('b-sat', b === 'satellite'); setVis('b-topo', b === 'topo'); setVis('b-dark', b === 'dark');
+  if (BG_ID && map.getLayer(BG_ID)) map.setPaintProperty(BG_ID, 'background-color', bgColor());
   if (!HAS_VECTOR) { setVis('osm', b === 'map'); return; }
-  for (const l of vecLayers) {
-    let v;
-    if (l.id === 'building-3d') v = !!state.on.buildings;
-    else if (b === 'map') v = true;
-    else if (b === 'satellite') v = !(l.type === 'fill' || l.type === 'raster' || (l['source-layer'] === 'waterway' && l.type === 'line')) && !!state.on.labels;
-    else v = false;
-    setVis(l.id, v);
-  }
+  for (const l of vecLayers) setVis(l.id, layerVis(l));
   $$('#bases .base').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.base === b)));
   if (map.getLayer('contour-lines')) {
     const light = b === 'satellite' || b === 'dark';
@@ -269,20 +369,24 @@ const WXV = {
   rain: { name: 'Rain (3 h)', key: 'precipitation', stops: [[0,'#ffffff'],[0.2,'#9ed0ff'],[1,'#3d8bff'],[4,'#1d3fa0'],[10,'#a01245']], fmt: v => U.p(v), alpha: v => v < 0.05 ? 0 : 0.7 }
 };
 const WX_VARS = ['temperature_2m', 'relative_humidity_2m', 'cloud_cover', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'precipitation', 'weather_code', 'is_day'];
+// wind streaks and the readout need only these three; the full set is fetched when the weather map is switched on
+const WX_LITE = ['temperature_2m', 'wind_speed_10m', 'wind_direction_10m'];
 const STEP3 = 3 * 3600000;
-const NICE = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 7.5, 10, 15];
+// grid spacings in degrees. Weather models are no finer than about 0.1 to 0.25 degrees, so closer points would only cost requests.
+const NICE = [0.25, 0.5, 1, 2.5, 5, 10, 15];
 const mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * RAD / 2));
 const invMercY = y => (2 * Math.atan(Math.exp(y)) - Math.PI / 2) / RAD;
 const wrapLon = l => ((l + 540) % 360 + 360) % 360 - 180;
 const wxData = {
-  cache: new Map(), pending: new Set(), L: null, times: [], sel: 0, memo: {}, running: false, timer: null,
+  cache: new Map(), pending: new Set(), L: null, times: [], sel: 0, memo: {}, running: false, timer: null, blockedUntil: 0, fails: 0, retryT: null, snapAt: 0, src: '',
   needed: () => !!(state.on.wxmap || state.on.wind || state.on.readout),
+  needFull: () => !!state.on.wxmap,
   start() {
     if (!wxData.running) { wxData.running = true; map.on('moveend', wxData.onMove); clearInterval(wxData.timer); wxData.timer = setInterval(() => { wxData.expire(); wxData.refresh(); }, 15 * 60000); }
     wxData.refresh();
   },
   stopIfIdle() { if (wxData.needed() || !wxData.running) return; wxData.running = false; map.off('moveend', wxData.onMove); clearInterval(wxData.timer); },
-  onMove: debounce(() => wxData.refresh(), 500),
+  onMove: debounce(() => wxData.refresh(), 800),
   expire() { const now = Date.now(); for (const [k, v] of wxData.cache) if (now - v.at > 60 * 60000) wxData.cache.delete(k); },
   key: (step, iy, ix) => `${step}|${iy}|${ix}`,
   lattice() {
@@ -292,48 +396,118 @@ const wxData = {
       if (e - w >= 300) global = true; else { w = Math.max(-180, w); e = Math.min(180, e); }
     }
     if (global) { w = -180; e = 180; s = -60; n = 75; }
-    let step = global ? 15 : (NICE.find(x => (e - w) / x <= (isMobile() ? 7 : 10)) || 15);
+    let step = global ? 15 : (NICE.find(x => (e - w) / x <= (isMobile() || LITE ? 6 : 9)) || 15);
     for (;;) {
       const ix0 = global ? -Math.round(180 / step) : Math.floor(w / step), ix1 = global ? ix0 + Math.round(360 / step) - 1 : Math.ceil(e / step);
       const iy0 = Math.max(Math.floor(s / step), Math.ceil(-80 / step)), iy1 = Math.min(Math.ceil(n / step), Math.floor(84 / step));
       const nx = ix1 - ix0 + 1, ny = iy1 - iy0 + 1;
-      if (nx * ny <= 260 || step >= 15) return { step, ix0, ix1, iy0, iy1, nx, ny, global };
+      if (nx * ny <= 200 || step >= 15) return { step, ix0, ix1, iy0, iy1, nx, ny, global };
       step = NICE[NICE.indexOf(step) + 1];
     }
   },
+  // every forecast in memory shares one clock: the list of 3-hour steps and the step that is 'now'
+  clock(t0, n) {
+    if (wxData.times.length && t0 <= wxData.times[0]) return;
+    wxData.times = Array.from({ length: n }, (_, i) => t0 + i * STEP3);
+    const nowT = wxData.times[wxData.nowIdx()];
+    if (!wxData.sel || wxData.sel < nowT) wxData.sel = nowT;
+  },
+  /* The globe view is the first thing every visitor loads. Instead of each visitor asking the weather service for
+     240 points, they share one copy: first the copy this browser saved in the last hour, then the site's own copy
+     (/api/wx, refreshed every hour for everybody). Only if both are missing does the browser ask the service itself. */
+  // the site's copy is packed one byte per value (see api/wx.js); this unpacks it into points like the saved copy's
+  unpack(d) {
+    const raw = atob(d.data), nv = d.vars.length, n = d.n, nx = d.ix1 - d.ix0 + 1, pts = [];
+    if (raw.length !== nx * (d.iy1 - d.iy0 + 1) * nv * n) return null;
+    for (let iy = d.iy0, p = 0; iy <= d.iy1; iy++) for (let ix = d.ix0; ix <= d.ix1; ix++, p++) {
+      const row = [iy, ix, d.t0];
+      for (let v = 0; v < nv; v++) {
+        const a = new Array(n), at = (p * nv + v) * n, [scale, off] = d.q[v];
+        for (let i = 0; i < n; i++) { const b = raw.charCodeAt(at + i); a[i] = b === 255 ? null : b / scale + off; }
+        row.push(a);
+      }
+      pts.push(row);
+    }
+    return pts;
+  },
+  async snapshot() {
+    const use = (d, maxAge) => {
+      if (!d || d.step !== 15 || !Array.isArray(d.vars) || !(Date.now() - d.at <= maxAge)) return false;
+      const pts = d.v === 2 ? wxData.unpack(d) : d.v === 1 ? d.pts : null;
+      if (!Array.isArray(pts) || !pts.length) return false;
+      const full = WX_VARS.every(k => d.vars.includes(k)), now = Date.now();
+      for (const p of pts) {
+        const vals = {}; d.vars.forEach((k, i) => { vals[k] = p[3 + i]; });
+        const k = wxData.key(15, p[0], p[1]), old = wxData.cache.get(k);
+        if (!old || full || !old.full) wxData.cache.set(k, { t0: p[2], vals, at: now, full });
+        wxData.clock(p[2], vals[d.vars[0]].length);
+      }
+      return true;
+    };
+    try { const c = await caches.open('dounya-wx'), r = await c.match('/wx-globe'); if (r && use(await r.json(), 60 * 60000)) { wxData.src = 'saved'; return true; } } catch (e) {}
+    // the site's copy can be a few hours old when the weather service is slow to answer; a forecast that old is still right
+    try { const d = await getJSON('/api/wx', { timeout: 7000 }); if (use(d, 4 * 3600000)) { wxData.src = 'shared'; wxData.keep(d); return true; } } catch (e) {}
+    return false;
+  },
+  keep(d) { try { caches.open('dounya-wx').then(c => c.put('/wx-globe', new Response(JSON.stringify(d), { headers: { 'Content-Type': 'application/json' } }))).catch(() => {}); } catch (e) {} },
+  // after the browser fetched the globe grid itself, save it for the next visit within the hour
+  keepGlobe(L, vars) {
+    const pts = []; let at = Infinity;
+    for (let iy = L.iy0; iy <= L.iy1; iy++) for (let ix = L.ix0; ix <= L.ix1; ix++) {
+      const c = wxData.cache.get(wxData.key(15, iy, ix)); if (!c || vars.some(k => !c.vals[k])) return;
+      pts.push([iy, ix, c.t0, ...vars.map(k => c.vals[k])]); at = Math.min(at, c.at);
+    }
+    if (Date.now() - at < 30 * 60000) wxData.keep({ v: 1, at, step: 15, vars, pts });
+  },
   async refresh() {
     if (!wxData.needed()) return;
-    const L = wxData.L = wxData.lattice(), need = [];
-    for (let iy = L.iy0; iy <= L.iy1; iy++) for (let ix = L.ix0; ix <= L.ix1; ix++) {
-      const k = wxData.key(L.step, iy, ix);
-      if (!wxData.cache.has(k) && !wxData.pending.has(k)) need.push([k, +(iy * L.step).toFixed(4), +wrapLon(ix * L.step).toFixed(4)]);
-    }
-    wxData.emit();
+    const L = wxData.L = wxData.lattice(), full = wxData.needFull(), need = [];
+    const missing = () => {
+      need.length = 0;
+      for (let iy = L.iy0; iy <= L.iy1; iy++) for (let ix = L.ix0; ix <= L.ix1; ix++) {
+        const k = wxData.key(L.step, iy, ix), c = wxData.cache.get(k);
+        if ((!c || (full && !c.full)) && !wxData.pending.has(k)) need.push([k, +(iy * L.step).toFixed(4), +wrapLon(ix * L.step).toFixed(4)]);
+      }
+    };
+    missing(); wxData.emit();
     if (!need.length) return;
+    if (L.global && Date.now() - wxData.snapAt > 20 * 60000) {
+      wxData.snapAt = Date.now(); need.forEach(b => wxData.pending.add(b[0]));
+      const ok = await wxData.snapshot(); need.forEach(b => wxData.pending.delete(b[0]));
+      if (ok) { ui.feed(); missing(); wxData.emit(); if (!need.length) return; }
+    }
+    if (Date.now() < wxData.blockedUntil) return;
     setStatus('Loading weather…');
+    const vars = full ? WX_VARS : WX_LITE; let failed = false;
     for (let i = 0; i < need.length; i += 100) {
       const batch = need.slice(i, i + 100); batch.forEach(b => wxData.pending.add(b[0]));
       try {
-        let d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${batch.map(b => b[1])}&longitude=${batch.map(b => b[2])}&hourly=${WX_VARS}&forecast_days=10&temporal_resolution=hourly_3&timezone=GMT`, { timeout: 30000 });
+        let d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${batch.map(b => b[1])}&longitude=${batch.map(b => b[2])}&hourly=${vars}&forecast_days=10&temporal_resolution=hourly_3&timezone=GMT`, { timeout: 30000 });
         if (!Array.isArray(d)) d = [d];
         const now = Date.now();
         d.forEach((x, j) => {
           const h = x && x.hourly; if (!h || !batch[j]) return;
-          const t0 = Date.parse(h.time[0] + 'Z'), vals = {}; WX_VARS.forEach(k => { vals[k] = h[k]; });
-          wxData.cache.set(batch[j][0], { t0, vals, at: now });
-          if (!wxData.times.length || t0 > wxData.times[0]) {
-            wxData.times = h.time.map(t => Date.parse(t + 'Z'));
-            const nowSlot = wxData.nowIdx();
-            if (!wxData.sel || wxData.sel < wxData.times[nowSlot]) wxData.sel = wxData.times[nowSlot];
-          }
+          const t0 = Date.parse(h.time[0] + 'Z'), old = wxData.cache.get(batch[j][0]), vals = old && !full ? old.vals : {}; vars.forEach(k => { vals[k] = h[k]; });
+          wxData.cache.set(batch[j][0], { t0, vals, at: now, full: full || !!(old && old.full) });
+          wxData.clock(t0, h.time.length);
         });
-        setStatus('');
-      } catch (err) { setStatus('Weather unavailable right now, retrying soon'); }
+        setStatus(''); wxData.fails = 0;
+      } catch (err) {
+        failed = true;
+        // The free weather service allows each internet address a share of requests. When it says "too many" (or does not
+        // answer at all, which is how a refusal often looks to a browser), wait longer each time instead of asking again at once.
+        const busy = /HTTP 429/.test(String(err && err.message)), wait = busy ? 10 * 60000 : [20000, 60000, 5 * 60000, 10 * 60000][Math.min(wxData.fails++, 3)];
+        wxData.blockedUntil = Date.now() + wait;
+        clearTimeout(wxData.retryT); wxData.retryT = setTimeout(() => wxData.refresh(), wait + 1000);
+        setStatus(busy ? 'Live weather is very busy right now. It will come back by itself in a few minutes.' : 'Weather unavailable right now, retrying soon');
+        batch.forEach(b => wxData.pending.delete(b[0])); wxData.emit(); break;
+      }
       finally { batch.forEach(b => wxData.pending.delete(b[0])); }
       wxData.emit();
     }
+    if (L.global && !failed) { wxData.keepGlobe(L, vars); if (!wxData.src) { wxData.src = 'direct'; ui.feed(); } }
   },
-  nowIdx() { const T = wxData.times; if (!T.length) return 0; return Math.max(0, Math.min(T.length - 1, Math.floor((Date.now() - T[0]) / STEP3))); },
+  nowIdx() { const ts = wxData.times; if (!ts.length) return 0; return Math.max(0, Math.min(ts.length - 1, Math.floor((Date.now() - ts[0]) / STEP3))); },
   idx() { return wxData.times.length ? Math.round((wxData.sel - wxData.times[0]) / STEP3) : 0; },
   point(step, iy, ix, k) {
     const c = wxData.cache.get(wxData.key(step, iy, ix)); if (!c) return null;
@@ -410,16 +584,18 @@ const wxField = {
 
 /* forecast time bar: scrub or play the next 10 days on the map */
 const timeBar = {
-  play: null,
+  play: null, label: '',
   render() {
-    const bar = $('#wxBar'), T = wxData.times, show = (state.on.wxmap || state.on.wind) && T.length > 0;
+    const bar = $('#wxBar'), ts = wxData.times, show = (state.on.wxmap || state.on.wind) && ts.length > 0;
     bar.hidden = !show; if (!show) { if (timeBar.play) timeBar.toggle(); return; }
     const sl = $('#wxSlider'), ni = wxData.nowIdx(), i = wxData.idx();
-    sl.min = ni; sl.max = T.length - 1; sl.value = i;
-    const d = new Date(T[i]);
-    $('#wxTime').textContent = i === ni ? 'Now' : `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    sl.min = ni; sl.max = ts.length - 1; sl.value = i;
+    const d = new Date(ts[i]);
+    timeBar.label = i === ni ? T('Now') : `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    $('#wxTime').textContent = timeBar.label;
+    $('#wxLbl').textContent = state.on.wxmap ? WXV[state.wxVar].name : 'Wind';
   },
-  set(i) { const T = wxData.times; if (!T.length) return; wxData.sel = T[Math.max(0, Math.min(T.length - 1, i))]; wxData.emit(); },
+  set(i) { const ts = wxData.times; if (!ts.length) return; wxData.sel = ts[Math.max(0, Math.min(ts.length - 1, i))]; wxData.emit(); },
   toggle() {
     if (timeBar.play) { clearInterval(timeBar.play); timeBar.play = null; $('#wxPlayIcon').setAttribute('d', 'M7 5l12 7-12 7z'); $('#wxPlay').setAttribute('aria-label', 'Play forecast'); return; }
     $('#wxPlayIcon').setAttribute('d', 'M6 5h4v14H6zM14 5h4v14h-4z'); $('#wxPlay').setAttribute('aria-label', 'Pause forecast');
@@ -452,7 +628,7 @@ const wind = {
     if (!wind.cv) return; const dpr = Math.min(2, devicePixelRatio || 1), c = map.getContainer();
     wind.W = c.clientWidth; wind.H = c.clientHeight; wind.cv.width = wind.W * dpr; wind.cv.height = wind.H * dpr;
     wind.cv.style.width = wind.W + 'px'; wind.cv.style.height = wind.H + 'px'; wind.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(isMobile() ? 700 : 2000, wind.W * wind.H / (isMobile() ? 480 : 420)));
+    const n = Math.round(Math.min(isMobile() ? 700 : 2000, wind.W * wind.H / (isMobile() ? 480 : 420)) * (LITE ? 0.5 : 1));
     wind.parts = Array.from({ length: n }, () => ({ x: null, age: 0, max: 0 })); wind.dirty = true;
   },
   // streaks pause while the camera moves (redrawing thousands of them per frame made 3D slow) and come back when it stops
@@ -548,7 +724,7 @@ const readout = {
   el: null, ret: null, touch: matchMedia('(hover: none)').matches, ll: null, pt: null, queued: false, seq: 0, active: false,
   on() {
     if (!readout.el) {
-      readout.el = document.createElement('div'); readout.el.className = 'readout'; readout.el.setAttribute('aria-live', 'off'); readout.el.hidden = true; document.body.appendChild(readout.el);
+      readout.el = document.createElement('div'); readout.el.className = 'readout'; readout.el.setAttribute('aria-live', 'off'); readout.el.setAttribute('data-notr', ''); readout.el.hidden = true; document.body.appendChild(readout.el);
       readout.ret = document.createElement('div'); readout.ret.className = 'reticle'; readout.ret.hidden = true; readout.ret.setAttribute('aria-hidden', 'true'); document.body.appendChild(readout.ret);
     }
     readout.active = true; wxData.start();
@@ -568,9 +744,11 @@ const readout = {
     if (Math.abs(q.x - (e.clientX - r.left)) > 3 || Math.abs(q.y - (e.clientY - r.top)) > 3) { readout.hide(); return; }
     readout.ll = ll; readout.queue();
   },
+  // on a phone the crosshair and its box stay out of the way until the visitor first moves the map
+  armed: false,
   onCenter() {
     if (!readout.active) return;
-    const open = isMobile() && readout.panelOpen(); readout.ret.hidden = open;
+    const open = !readout.armed || (isMobile() && readout.panelOpen()); readout.ret.hidden = open;
     if (open) { readout.hide(); return; }
     const c = map.getContainer(); readout.pt = [c.clientWidth / 2, c.clientHeight / 2];
     readout.ll = map.getCenter(); readout.queue();
@@ -584,10 +762,10 @@ const readout = {
     if (t != null) parts.push(`<b>${U.t(t)}</b>`);
     if (u != null && v != null) { const sp = Math.hypot(u, v), from = (Math.atan2(-u, -v) / RAD + 360) % 360; parts.push(`<span class="ro-wind"><svg viewBox="0 0 24 24" style="transform:rotate(${from + 180}deg)"><path d="M12 3l6 9h-4v9h-4v-9H6z" fill="currentColor"/></svg>${compass(from)} ${U.w(sp)}</span>`); }
     const xv = WXV[state.wxVar];
-    if (state.on.wxmap && !['temp', 'wind'].includes(state.wxVar)) { const val = wxData.interp(xv.key, ll.lng, ll.lat); if (val != null) parts.push(`${xv.name} ${esc(xv.fmt(val))}`); }
-    if (wxData.times.length && wxData.idx() !== wxData.nowIdx()) parts.push(`<span class="ro-mute">${esc($('#wxTime').textContent)}</span>`);
+    if (state.on.wxmap && !['temp', 'wind'].includes(state.wxVar)) { const val = wxData.interp(xv.key, ll.lng, ll.lat); if (val != null) parts.push(`${T(xv.name)} ${esc(xv.fmt(val))}`); }
+    if (wxData.times.length && wxData.idx() !== wxData.nowIdx()) parts.push(`<span class="ro-mute">${esc(timeBar.label)}</span>`);
     const my = ++readout.seq;
-    el.innerHTML = `<div>${parts.join(' · ') || '<span class="ro-mute">Weather loading…</span>'}</div><div class="ro-mute"><span class="ro-ele">…</span> · ${ll.lat.toFixed(4)}, ${wrapLon(ll.lng).toFixed(4)}</div>`;
+    el.innerHTML = `<div>${parts.join(' · ') || `<span class="ro-mute">${T('Weather loading…')}</span>`}</div><div class="ro-mute"><span class="ro-ele">…</span> · ${ll.lat.toFixed(4)}, ${wrapLon(ll.lng).toFixed(4)}</div>`;
     el.hidden = false;
     readout.place();
     readout.ele(my);
@@ -595,7 +773,7 @@ const readout = {
   // the height lookup downloads an elevation tile, so it waits until the cursor or the map rests for a moment
   ele: debounce(my => {
     const ll = readout.ll, el = readout.el; if (!ll || my !== readout.seq) return;
-    dem.at(ll.lng, ll.lat).then(h => { if (my !== readout.seq) return; const s2 = el.querySelector('.ro-ele'); if (s2) s2.textContent = h == null ? '' : h < -5 ? `sea depth ${U.h(-h)}` : `height ${U.h(Math.max(0, h))}`; });
+    dem.at(ll.lng, ll.lat).then(h => { if (my !== readout.seq) return; const s2 = el.querySelector('.ro-ele'); if (s2) s2.textContent = h == null ? '' : h < -5 ? tf('sea depth {}', U.h(-h)) : tf('height {}', U.h(Math.max(0, h))); });
   }, 180),
   place() {
     const el = readout.el, [x, y] = readout.pt || [0, 0], w = el.offsetWidth, h = el.offsetHeight;
@@ -638,7 +816,7 @@ const radar = {
     radar.i = i;
     $('#radarSlider').value = i;
     const t = new Date(radar.frames[i].time * 1000);
-    $('#radarTime').textContent = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (i === radar.frames.length - 1 ? ' (latest)' : '');
+    $('#radarTime').textContent = clockTime(t) + (i === radar.frames.length - 1 ? T(' (latest)') : '');
   },
   toggle() {
     if (radar.play) { clearInterval(radar.play); radar.play = null; $('#radarPlayIcon').setAttribute('d', 'M7 5l12 7-12 7z'); return; }
@@ -672,7 +850,7 @@ const mines = {
     if (!mines.loading) mines.loading = (async () => {
       const r = await fetch('/world/data/mines.json'); if (!r.ok) throw new Error('HTTP ' + r.status);
       const rd = r.body.getReader(), parts = []; let n = 0;
-      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; setStatus(`Loading mines… ${(n / 1e6).toFixed(1)} MB`); }
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; setStatus(tf('Loading mines… {} MB', fx(n / 1e6, 1))); }
       const txt = new TextDecoder().decode(await new Blob(parts).arrayBuffer());
       mines.data = JSON.parse(txt); setStatus('');
       const sel = $('#mineGroup'); sel.insertAdjacentHTML('beforeend', mines.data.groups.map((g, i) => `<option value="${i}">${esc(g)}</option>`).join(''));
@@ -697,7 +875,7 @@ const mines = {
       feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [r[0], r[1]] }, properties: { k: r[7], n: r[2], c: GROUP_COL[D.groups[gi]] || '#8a8a8a', s: r[4], kd: r[5] } });
     }
     map.getSource('mines').setData({ type: 'FeatureCollection', features: feats });
-    $('#mineCount').textContent = `${feats.length.toLocaleString()} sites shown. Source: USGS mineral facilities (2018–2024) and MRDS (historic, last updated ~2011).`;
+    $('#mineCount').textContent = tf('{} sites shown. Source: USGS mineral facilities (2018–2024) and MRDS (historic, last updated ~2011).', fmtN(feats.length));
   },
   async details(k) {
     const b = Math.floor(k / 1000);
@@ -762,9 +940,9 @@ const timeTravel = {
   show() {
     const v = +$('#timeSlider').value; let tiles, max, label;
     if (timeTravel.src === 'esri') {
-      const r = timeTravel.releases[v]; if (!r) { $('#timeDate').textContent = 'Archive unavailable right now'; return; }
+      const r = timeTravel.releases[v]; if (!r) { $('#timeDate').textContent = T('Archive unavailable right now'); return; }
       tiles = r.url.replace('{level}', '{z}').replace('{row}', '{y}').replace('{col}', '{x}'); max = 19; label = r.date;
-    } else if (timeTravel.src === 'landsat') { const d = LANDSAT[v]; tiles = GIBS('Landsat_WELD_CorrectedReflectance_TrueColor_Global_Annual', d, 12, 'jpg'); max = 12; label = 'Year to Nov ' + (+d.slice(0, 4) + 1); }
+    } else if (timeTravel.src === 'landsat') { const d = LANDSAT[v]; tiles = GIBS('Landsat_WELD_CorrectedReflectance_TrueColor_Global_Annual', d, 12, 'jpg'); max = 12; label = tf('Year to Nov {}', +d.slice(0, 4) + 1); }
     else { const d = new Date(Date.UTC(2000, 1, 24) + v * 86400000); label = ymd(d); tiles = GIBS('MODIS_Terra_CorrectedReflectance_TrueColor', label, 9, 'jpg'); max = 9; }
     $('#timeDate').textContent = label;
     if (map.getLayer('b-hist')) map.removeLayer('b-hist'); if (map.getSource('hist')) map.removeSource('hist');
@@ -780,10 +958,12 @@ async function init() {
   const sd = $('#satDate'); for (let i = 1; i <= 10; i++) { const d = ymd(new Date(Date.now() - i * 86400000)); sd.insertAdjacentHTML('beforeend', `<option value="${d}">${i === 1 ? 'Yesterday' : dayLabel(d)}</option>`); }
   $('#wxVar').value = state.wxVar; $('#soilVar').value = state.soilVar; $('#spaceOpacity').value = state.spaceOp; $('#ttKey').value = state.ttKey;
   const style = await buildStyle();
-  $('#bootMsg').textContent = 'Drawing the Earth…';
+  $('#bootMsg').textContent = T('Drawing the Earth…');
   // speed: no multisample antialiasing (costly with 3D terrain) and at most 2 screen pixels per map pixel (phones can be 3x)
-  map = new maplibregl.Map({ container: 'map', style, center: [8, 16], zoom: isMobile() ? 1.1 : 1.7, hash: true, maxPitch: 80, fadeDuration: 150,
-    pixelRatio: Math.min(devicePixelRatio || 1, 2), attributionControl: { compact: true } });
+  const mopt = { container: 'map', style, center: [8, 16], zoom: isMobile() ? 1.1 : 1.7, hash: true, maxPitch: 80, fadeDuration: LITE ? 0 : 150,
+    pixelRatio: Math.min(devicePixelRatio || 1, LITE ? 1.25 : 2), attributionControl: { compact: true } };
+  if (i18n.mod && i18n.mod.maplibre) mopt.locale = i18n.mod.maplibre;
+  map = new maplibregl.Map(mopt);
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: !isMobile() }), 'bottom-right');
   geo = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, showUserHeading: true, fitBoundsOptions: { maxZoom: 16 } });
   map.addControl(geo, 'bottom-right');
@@ -792,7 +972,9 @@ async function init() {
   geo.on('error', () => toast('Location is off or not allowed. Turn on location for this site in your browser settings.'));
   scale = new maplibregl.ScaleControl({ unit: metric ? 'metric' : 'imperial' }); map.addControl(scale, 'bottom-left');
   map.on('styleimagemissing', e => { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
-  map.on('load', setupLayers); window.worldMap = map;
+  // layers are added as soon as the style is known, without waiting for the first tiles
+  let started = false; const go = () => { if (started) return; started = true; setupLayers(); };
+  map.once('style.load', go); map.once('load', go); window.worldMap = map;
   map.on('error', e => { if (e && e.error && !/tile|Failed to fetch|AbortError|404/i.test(String(e.error.message))) console.warn(e.error); });
 }
 let geo, scale, me = null;
@@ -879,9 +1061,16 @@ function setupLayers() {
   map.on('zoomend', () => { if (state.on.city && !city.api && map.getZoom() >= 12.5) city.load(); });
   if (state.on.city && map.getZoom() >= 12.5) city.load();
   $$('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach(e => { e.classList.toggle('maplibregl-compact-show', false); e.open = false; });
-  $('#boot').classList.add('gone'); setTimeout(() => $('#boot').remove(), 800);
   setStatus('Tap anywhere for address, weather and more');
-  if (!location.hash && !reduceMotion) spin();
+  // the loading screen lifts when the base map has arrived (or after 8 seconds on a slow line), not when every extra is in
+  const src = { satellite: 'sat', topo: 'topo', dark: 'darkbase', map: HAS_VECTOR ? 'openmaptiles' : 'osm' }[state.base];
+  const bootDone = () => {
+    const b = $('#boot'); if (!b || b.classList.contains('gone')) return;
+    map.off('sourcedata', onData); b.classList.add('gone'); setTimeout(() => b.remove(), 800); ui.first();
+  };
+  const onData = e => { if (e.sourceId === src && e.isSourceLoaded && map.isSourceLoaded(src)) bootDone(); };
+  map.on('sourcedata', onData); map.once('load', bootDone); setTimeout(bootDone, 8000);
+  if (!linked.hash && !linked.tour && !linked.place && !reduceMotion) spin();
 }
 // After a fly-in on the globe with 3D terrain, MapLibre can stop with the camera still thinking the ground is at 0 m.
 // The camera then sits inside the mountain and the map draws nothing. A jump to the same spot makes it measure again.
@@ -914,15 +1103,23 @@ function spin() {
 }
 
 /* ---------- panels ---------- */
-const PANELS = ['info', 'route', 'measure', 'layers', 'fc', 'time'];
-const LEFTP = ['info', 'route', 'measure'], RIGHTP = ['layers', 'fc', 'time'];
+const PANELS = ['info', 'route', 'measure', 'discover', 'layers', 'fc', 'time', 'more'];
+const LEFTP = ['info', 'route', 'measure', 'discover'], RIGHTP = ['layers', 'fc', 'time', 'more'];
 function toolState() {
+  $('#discoverBtn').setAttribute('aria-expanded', String(!$('#discover').hidden));
+  $('#moreBtn').setAttribute('aria-expanded', String(!$('#more').hidden));
+  // on a phone the globe moves up while the welcome sheet covers the lower half
+  if (map) {
+    const up = isMobile() && !$('#discover').hidden && map.getZoom() < 3.5;
+    if (up !== ui.padded) { ui.padded = up; map.setPadding({ top: 0, left: 0, right: 0, bottom: up ? Math.round($('#discover').offsetHeight * 0.85) : 0 }); }
+  }
   $('#layersBtn').setAttribute('aria-expanded', String(!$('#layers').hidden));
   $('#routeBtn').setAttribute('aria-expanded', String(!$('#route').hidden));
   $('#timeBtn').setAttribute('aria-expanded', String(!$('#time').hidden || timeTravel.active));
   // the map key moves aside when a side panel opens
   document.body.classList.toggle('rp', RIGHTP.some(p => !document.getElementById(p).hidden));
   document.body.classList.toggle('lp', LEFTP.some(p => !document.getElementById(p).hidden));
+  if (map) mapKey.fit();
   if (readout.active && readout.touch) readout.onCenter();
 }
 function openPanel(id) {
@@ -943,23 +1140,39 @@ function closePanel(id, auto) {
 }
 
 /* ---------- search ---------- */
-const PH_LANG = (() => { const l = (navigator.language || 'en').slice(0, 2); return ['en', 'fr', 'de', 'it'].includes(l) ? '&lang=' + l : ''; })();
+const PH_LANG = '&lang=' + LANG;
+// the kind of place ("city", "restaurant") comes from the map data in English; French visitors get the common ones in French
+const kindT = k => { const m = i18n.mod && i18n.mod.kinds; return (m && m[k]) || k; };
 function parseCoords(q) {
   let m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (m) { const a = +m[1], b = +m[2]; if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return { lat: a, lng: b }; }
-  const re = /(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*)?(?:(\d+(?:\.\d+)?)\s*["″]\s*)?([NSEW])/gi; const parts = [...q.matchAll(re)];
+  const re = /(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*)?(?:(\d+(?:\.\d+)?)\s*["″]\s*)?([NSEWO])/gi; const parts = [...q.matchAll(re)];
   if (parts.length === 2) {
-    const v = p => (+p[1] + (+p[2] || 0) / 60 + (+p[3] || 0) / 3600) * (/[SW]/i.test(p[4]) ? -1 : 1);
-    const a = parts.find(p => /[NS]/i.test(p[4])), b = parts.find(p => /[EW]/i.test(p[4])); if (a && b) return { lat: v(a), lng: v(b) };
+    const v = p => (+p[1] + (+p[2] || 0) / 60 + (+p[3] || 0) / 3600) * (/[SWO]/i.test(p[4]) ? -1 : 1);
+    const a = parts.find(p => /[NS]/i.test(p[4])), b = parts.find(p => /[EWO]/i.test(p[4])); if (a && b) return { lat: v(a), lng: v(b) };
   }
   return null;
 }
 function photonItem(f) {
   const p = f.properties, [lng, lat] = f.geometry.coordinates;
   const street = [p.housenumber, p.street].filter(Boolean).join(' ');
-  const title = p.name || street || p.city || p.state || p.country || 'Place';
+  const title = p.name || street || p.city || p.state || p.country || T('Place');
   const sub = [p.name && street ? street : '', [p.postcode, p.city !== title ? p.city : ''].filter(Boolean).join(' '), p.state !== title ? p.state : '', p.country !== title ? p.country : ''].filter(Boolean).join(', ');
-  return { title, sub, kind: (p.osm_value || p.type || '').replace(/_/g, ' '), lng, lat, extent: p.extent, address: photonAddress(p) };
+  return { title, sub, kind: kindT((p.osm_value || p.type || '').replace(/_/g, ' ')), lng, lat, extent: p.extent, address: photonAddress(p) };
+}
+const nomItem = r => ({ title: r.name || r.display_name.split(',')[0], sub: r.display_name, kind: kindT((r.type || '').replace(/_/g, ' ')), lng: +r.lon, lat: +r.lat, address: nomAddress(r.address || {}), bbox: r.boundingbox });
+// search suggestions: Photon first, Nominatim if Photon does not answer; answers are remembered so a retyped word costs nothing
+const sugCache = new Map();
+async function suggest(q, bias) {
+  const key = q.toLowerCase() + bias; if (sugCache.has(key)) return sugCache.get(key);
+  let res;
+  try { res = (await getJSON(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=7${bias}${PH_LANG}`, { timeout: 7000 })).features.map(photonItem); }
+  catch (e) { res = await nomSearch(q, 5); }
+  if (sugCache.size > 150) sugCache.clear(); sugCache.set(key, res); return res;
+}
+async function nomSearch(q, limit) {
+  await nomGate();
+  return (await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=${limit}&accept-language=${LANG}&q=${encodeURIComponent(q)}`, { timeout: 10000 })).map(nomItem);
 }
 function photonAddress(p) {
   return { line1: [p.housenumber, p.street].filter(Boolean).join(' '), line2: p.district || p.locality || '', city: [p.postcode, p.city || p.county].filter(Boolean).join(' '), state: p.state || '', country: p.country || '' };
@@ -975,15 +1188,15 @@ function attachAC(input, list, onPick) {
   };
   const run = debounce(async () => {
     const q = input.value.trim(), my = ++seq;
-    if (q.length < 2) { items = []; hide(); return; }
-    const c = parseCoords(q), res = c ? [{ title: fmtLL(c.lng, c.lat), sub: 'Coordinates', kind: '', lng: c.lng, lat: c.lat }] : [];
+    if (q.length < 3) { items = []; hide(); return; }
+    const c = parseCoords(q), res = c ? [{ title: fmtLL(c.lng, c.lat), sub: T('Coordinates'), kind: '', lng: c.lng, lat: c.lat }] : [];
     try {
-      const ctr = map.getCenter(), bias = map.getZoom() > 4 ? `&lat=${ctr.lat.toFixed(3)}&lon=${ctr.lng.toFixed(3)}` : '';
-      const d = await getJSON(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=7${bias}${PH_LANG}`, { timeout: 8000 });
-      if (my !== seq) return; res.push(...d.features.map(photonItem));
+      const ctr = map.getCenter(), bias = map.getZoom() > 4 ? `&lat=${ctr.lat.toFixed(1)}&lon=${ctr.lng.toFixed(1)}` : '';
+      const found = c ? [] : await suggest(q, bias);
+      if (my !== seq) return; res.push(...found);
     } catch (e) { if (my !== seq) return; }
     items = res; sel = -1; render();
-  }, 250);
+  }, 320);
   input.addEventListener('input', run);
   input.addEventListener('focus', () => { if (items.length && input.value.trim().length > 1) render(); });
   input.addEventListener('blur', () => setTimeout(hide, 180));
@@ -993,11 +1206,12 @@ function attachAC(input, list, onPick) {
       e.preventDefault();
       if (items[sel >= 0 ? sel : 0]) { pick(items[sel >= 0 ? sel : 0]); return; }
       const q = input.value.trim(); if (!q) return;
+      const c = parseCoords(q); if (c) { pick({ title: fmtLL(c.lng, c.lat), sub: T('Coordinates'), kind: '', lng: c.lng, lat: c.lat }); return; }
       try {
-        const r = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&q=${encodeURIComponent(q)}`, { timeout: 10000 });
-        if (r[0]) pick({ title: r[0].name || r[0].display_name.split(',')[0], sub: r[0].display_name, lng: +r[0].lon, lat: +r[0].lat, address: nomAddress(r[0].address || {}), bbox: r[0].boundingbox });
-        else toast('No place found for “' + q + '”.');
-      } catch (err) { toast('Search is unavailable right now.'); }
+        let r = []; try { r = await suggest(q, ''); } catch (e2) { r = []; }
+        if (!r.length) r = await nomSearch(q, 1);
+        if (r[0]) pick(r[0]); else toast(tf('No place found for “{}”.', q));
+      } catch (err) { toast('Search is very busy right now. Please try again in a moment.'); }
     } else if (e.key === 'Escape') hide();
   });
   list.addEventListener('mousedown', e => e.preventDefault());
@@ -1011,7 +1225,7 @@ function viewPad() {
     const open = PANELS.map(p => document.getElementById(p)).filter(el => !el.hidden);
     return { top: 90, bottom: !open.length ? 90 : open.every(el => el.classList.contains('peek')) ? 230 : Math.round(innerHeight * 0.58), left: 30, right: 30 };
   }
-  const left = ['info', 'route', 'measure'].some(p => !document.getElementById(p).hidden), right = ['layers', 'fc', 'time'].some(p => !document.getElementById(p).hidden);
+  const left = LEFTP.some(p => !document.getElementById(p).hidden), right = RIGHTP.some(p => !document.getElementById(p).hidden);
   return { top: 120, bottom: 70, left: left ? 440 : 60, right: right ? 380 : 70 };
 }
 function padOffset() { const p = viewPad(); return [(p.left - p.right) / 2, (p.top - p.bottom) / 2]; }
@@ -1039,10 +1253,41 @@ function dropPin(ll) {
   el.innerHTML = '<svg viewBox="0 0 30 40" width="30" height="40"><path d="M15 39C15 39 2 23 2 14a13 13 0 0 1 26 0c0 9-13 25-13 25z" fill="#e8452c" stroke="#fff" stroke-width="2"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>';
   pin = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat(ll).addTo(map);
 }
+// Nominatim asks for at most one request a second, so calls from this page queue up behind this gate
 let nomLast = 0;
+async function nomGate() { const wait = Math.max(0, nomLast + 1100 - Date.now()); nomLast = Date.now() + wait; if (wait) await new Promise(r => setTimeout(r, wait)); }
 async function nominatimReverse(lng, lat) {
-  const wait = Math.max(0, nomLast + 1100 - Date.now()); nomLast = Date.now() + wait; if (wait) await new Promise(r => setTimeout(r, wait));
-  return getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`, { timeout: 10000 });
+  await nomGate();
+  return getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=${LANG}&lat=${lat}&lon=${lng}`, { timeout: 10000 });
+}
+/* What is at this spot: Photon answers first (it is built for many visitors); Nominatim only where Photon knows
+   nothing, such as open sea or desert. Each spot is asked once. */
+const revCache = new Map();
+async function reverseGeo(lng, lat) {
+  const key = lat.toFixed(4) + ',' + lng.toFixed(4); if (revCache.has(key)) return revCache.get(key);
+  let out = null;
+  try {
+    const d = await getJSON(`https://photon.komoot.io/reverse?lon=${lng.toFixed(6)}&lat=${lat.toFixed(6)}&lang=${LANG}`, { timeout: 7000 });
+    const f = d.features && d.features[0];
+    if (f) {
+      const p = f.properties, street = [p.housenumber, p.street].filter(Boolean).join(' ');
+      // a shop or office is used as the name only when the tap is right on it; otherwise the street is the honest answer
+      const named = p.name && (p.type !== 'house' || hav([lng, lat], f.geometry.coordinates) < 40);
+      const title = (named ? p.name : '') || street || p.district || p.locality || p.city || p.county || p.state || p.country || '';
+      const kind = named && p.osm_value && p.osm_value !== 'yes' ? kindT(p.osm_value.replace(/_/g, ' ')) : '';
+      out = { title, kind, address: photonAddress(p) };
+    }
+  } catch (e) {}
+  if (!out) {
+    try {
+      const r = await nominatimReverse(lng, lat);
+      if (r && !r.error) { const a = r.address || {};
+        out = { title: r.name || [a.house_number, a.road].filter(Boolean).join(' ') || a.road || a.village || a.town || a.city || (r.display_name || '').split(',')[0] || '',
+          kind: [r.category, r.type].filter(x => x && x !== 'yes').map(x => kindT(x.replace(/_/g, ' '))).join(' · '), address: nomAddress(a) }; }
+    } catch (e) {}
+  }
+  if (out) { if (revCache.size > 300) revCache.clear(); revCache.set(key, out); }
+  return out;
 }
 function nomAddress(a) {
   return { line1: [a.house_number, a.road || a.pedestrian || a.footway || a.path].filter(Boolean).join(' '), line2: a.neighbourhood || a.suburb || a.quarter || a.hamlet || '',
@@ -1055,8 +1300,8 @@ async function openPlace(ll, opt = {}) {
   const seq = ++placeSeq; const lng = ll.lng ?? ll[0], lat = ll.lat ?? ll[1];
   place = { lng, lat, title: opt.title || '' };
   dropPin([lng, lat]); openPanel('info'); $('#info').scrollTop = 0;
-  $('#placeName').textContent = opt.title || 'Dropped pin';
-  $('#placeSub').textContent = [opt.kind, `${dms(lat, 'N', 'S')} ${dms(lng, 'E', 'W')}`].filter(Boolean).join(' · ');
+  $('#placeName').textContent = opt.title || T('Dropped pin');
+  $('#placeSub').textContent = [opt.kind, `${dms(lat, 'N', 'S')} ${dms(lng, 'E', WEST)}`].filter(Boolean).join(' · ');
   $('#mineCard').hidden = true; $('#mineCard').innerHTML = ''; $('#bldCard').hidden = true; $('#bldCard').innerHTML = '';
   if (!opt.building && city.api) city.api.clearSel();
   $('#soilBox').innerHTML = ''; $('#farm').innerHTML = '';
@@ -1064,12 +1309,11 @@ async function openPlace(ll, opt = {}) {
   if (opt.mine) mineCard(opt.mine, [lng, lat]);
   if (opt.volcano) volcCard(opt.volcano);
   if (opt.building) buildingCard(opt.building);
-  if (!opt.address) nominatimReverse(lng, lat).then(r => {
-    if (seq !== placeSeq || !r || r.error) return;
-    if (!opt.title) { const a = r.address || {}; $('#placeName').textContent = r.name || [a.house_number, a.road].filter(Boolean).join(' ') || a.road || a.village || a.town || a.city || (r.display_name || '').split(',')[0] || 'Dropped pin'; place.title = $('#placeName').textContent; }
-    const kind = [r.category, r.type].filter(x => x && x !== 'yes').map(x => x.replace(/_/g, ' ')).join(' · ');
-    if (!opt.kind && kind) $('#placeSub').textContent = kind + ' · ' + `${dms(lat, 'N', 'S')} ${dms(lng, 'E', 'W')}`;
-    renderAddress(nomAddress(r.address || {}));
+  if (!opt.address) reverseGeo(lng, lat).then(r => {
+    if (seq !== placeSeq || !r) return;
+    if (!opt.title && r.title) { $('#placeName').textContent = r.title; place.title = r.title; }
+    if (!opt.kind && r.kind && !opt.mine && !opt.volcano) $('#placeSub').textContent = r.kind + ' · ' + `${dms(lat, 'N', 'S')} ${dms(lng, 'E', WEST)}`;
+    renderAddress(r.address);
   }).catch(() => {});
   loadWeather(lng, lat, seq); loadSoil(lng, lat, seq);
 }
@@ -1078,19 +1322,26 @@ const DAILY = 'weather_code,temperature_2m_max,temperature_2m_min,apparent_tempe
 async function loadWeather(lng, lat, seq) {
   $('#nowTemp').textContent = '--'; $('#nowSky').textContent = 'Fetching live weather…'; $('#facts').innerHTML = ''; $('#hours').innerHTML = ''; $('#days').innerHTML = '';
   try {
-    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,dew_point_2m,visibility&hourly=${HOURLY}&daily=${DAILY}&timezone=auto&forecast_days=16&past_days=7`);
+    // the same spot asked again within a quarter of an hour is answered from memory
+    const key = lat.toFixed(3) + ',' + lng.toFixed(3), hit = wxPlace.get(key);
+    let d = hit && Date.now() - hit.at < 15 * 60000 ? hit.d : null;
+    if (!d) {
+      d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,dew_point_2m,visibility&hourly=${HOURLY}&daily=${DAILY}&timezone=auto&forecast_days=16&past_days=7`);
+      if (wxPlace.size > 40) wxPlace.clear(); wxPlace.set(key, { d, at: Date.now() });
+    }
     if (seq !== placeSeq) return;
     lastWx = d; renderWeather(d);
     getJSON(`https://flood-api.open-meteo.com/v1/flood?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&daily=river_discharge&forecast_days=1`, { timeout: 10000 }).then(f => {
       if (seq !== placeSeq) return; const q = f.daily && f.daily.river_discharge && f.daily.river_discharge[0];
-      if (q != null && q >= 0.5) $('#facts').insertAdjacentHTML('beforeend', `<div><dt>River flow nearby</dt><dd>${q < 100 ? q.toFixed(1) : Math.round(q).toLocaleString()} m³/s</dd></div>`);
+      if (q != null && q >= 0.5) $('#facts').insertAdjacentHTML('beforeend', `<div><dt>River flow nearby</dt><dd>${q < 100 ? fx(q, 1) : fmtN(Math.round(q))} m³/s</dd></div>`);
     }).catch(() => {});
-  } catch (e) { if (seq === placeSeq) $('#nowSky').textContent = 'Live weather unavailable right now.'; }
+  } catch (e) { if (seq === placeSeq) $('#nowSky').textContent = /HTTP 429/.test(String(e && e.message)) ? 'Live weather is very busy right now. Please try again in a few minutes.' : 'Live weather unavailable right now.'; }
 }
+const wxPlace = new Map();
 function nowIndex(d) { const t = d.current.time.slice(0, 13); const i = d.hourly.time.findIndex(x => x.slice(0, 13) === t); return i < 0 ? 0 : i; }
 function ceilingEst(h, i) {
-  const low = h.cloud_cover_low[i], mid = h.cloud_cover_mid[i], T = h.temperature_2m[i], Td = h.dew_point_2m[i];
-  if (low >= 50 && T != null && Td != null) return U.h(Math.min(3000, Math.max(100, 125 * (T - Td))));
+  const low = h.cloud_cover_low[i], mid = h.cloud_cover_mid[i], ta = h.temperature_2m[i], td = h.dew_point_2m[i];
+  if (low >= 50 && ta != null && td != null) return U.h(Math.min(3000, Math.max(100, 125 * (ta - td))));
   if (mid >= 50) return metric ? '2–6 km' : '7k–20k ft';
   return 'Unlimited';
 }
@@ -1098,7 +1349,7 @@ function renderWeather(d) {
   const c = d.current, w = wx(c.weather_code, c.is_day), i0 = nowIndex(d), h = d.hourly, dl = d.daily;
   const ti = dl.time.findIndex(t => t === c.time.slice(0, 10));
   $('#nowIcon').innerHTML = `<use href="#i-${w.icon}"/>`; $('#nowTemp').textContent = U.t(c.temperature_2m);
-  $('#nowSky').textContent = `${w.text} · feels like ${U.t(c.apparent_temperature)}` + (ti >= 0 ? ` · H ${U.t(dl.temperature_2m_max[ti])} L ${U.t(dl.temperature_2m_min[ti])}` : '');
+  $('#nowSky').textContent = `${T(w.text)} · ${tf('feels like {}', U.t(c.apparent_temperature))}` + (ti >= 0 ? ' · ' + tf('H {} L {}', U.t(dl.temperature_2m_max[ti]), U.t(dl.temperature_2m_min[ti])) : '');
   const local = new Date(Date.now() + d.utc_offset_seconds * 1000);
   const facts = [
     ['Local time', String(local.getUTCHours()).padStart(2, '0') + ':' + String(local.getUTCMinutes()).padStart(2, '0') + ' ' + (d.timezone_abbreviation || '')],
@@ -1110,7 +1361,7 @@ function renderWeather(d) {
   ];
   $('#facts').innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   $('#hours').innerHTML = h.time.slice(i0, i0 + 24).map((t, k) => { const i = i0 + k, ww = wx(h.weather_code[i], h.is_day[i]);
-    return `<div class="hour">${k ? hh(t) : 'Now'}${ico(ww.icon)}<b>${U.t(h.temperature_2m[i])}</b><div class="p">${h.precipitation_probability[i] ? h.precipitation_probability[i] + '%' : ''}</div></div>`; }).join('');
+    return `<div class="hour">${k ? hh(t) : T('Now|short')}${ico(ww.icon)}<b>${U.t(h.temperature_2m[i])}</b><div class="p">${h.precipitation_probability[i] ? h.precipitation_probability[i] + '%' : ''}</div></div>`; }).join('');
   const days = dl.time.map((t, i) => i).filter(i => i >= Math.max(0, ti)).slice(0, 7);
   const lo = Math.min(...days.map(i => dl.temperature_2m_min[i])), hi = Math.max(...days.map(i => dl.temperature_2m_max[i])), sp = Math.max(1, hi - lo);
   $('#days').innerHTML = days.map(i => { const ww = wx(dl.weather_code[i], 1);
@@ -1125,10 +1376,10 @@ function renderFarm(d, i0, ti) {
   const bal = next - et, frost = dl.temperature_2m_min.slice(ti, ti + 7).some(t => t != null && t <= 2);
   const vpd = h.vapour_pressure_deficit[i0];
   const verdict = bal < -15 ? ['Dry week ahead: crops will need water', 'bad'] : bal < 0 ? ['Slightly dry: soil will lose more water than rain adds', 'slow'] : ['Rain should cover crop water needs this week', 'ok'];
-  $('#farm').innerHTML = `<h3>Ground & farming</h3><p class="traffic-note ${verdict[1]}">${verdict[0]}${frost ? '. Frost risk in the next 7 days.' : ''}</p>
+  $('#farm').innerHTML = `<h3>Ground & farming</h3><p class="traffic-note ${verdict[1]}">${T(verdict[0])}${frost ? T('. Frost risk in the next 7 days.') : ''}</p>
   <dl class="facts">${[
     ['Soil moisture 0–1 cm', sm('soil_moisture_0_to_1cm')], ['1–3 cm', sm('soil_moisture_1_to_3cm')], ['3–9 cm', sm('soil_moisture_3_to_9cm')], ['9–27 cm', sm('soil_moisture_9_to_27cm')],
-    ['Soil temp (6 cm)', U.t(h.soil_temperature_6cm[i0])], ['Air dryness (VPD)', vpd == null ? '--' : vpd.toFixed(1) + ' kPa'],
+    ['Soil temp (6 cm)', U.t(h.soil_temperature_6cm[i0])], ['Air dryness (VPD)', vpd == null ? '--' : fx(vpd, 1) + ' kPa'],
     ['Rain, past 7 days', U.p(past)], ['Rain, next 7 days', U.p(next)], ['Water loss next 7 d (ET₀)', U.p(et)], ['Water balance', (bal >= 0 ? '+' : '') + U.p(bal)]
   ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
   <p class="fine">Soil moisture is the share of soil volume that is water (above ~30% is moist for most soils). ET₀ is how much water soil and short grass lose to the air.</p>`;
@@ -1157,8 +1408,8 @@ async function loadSoil(lng, lat, seq) {
   if (clay == null || sand == null || silt == null || clay + sand + silt === 0) { $('#soilBox').innerHTML = '<h3>Soil here</h3><p class="fine">No soil estimate at this exact spot. Built-up areas, water and ice are left out of the soil map; try a field or open land nearby.</p>'; return; }
   const C = clay / 10, S = sand / 10, Si = silt / 10;
   $('#soilBox').innerHTML = `<h3>Soil here (top 5 cm)</h3><p class="soil-tex"><b>${texture(S, Si, C)}</b></p>
-  <div class="soilbar" role="img" aria-label="Sand ${S.toFixed(0)}%, silt ${Si.toFixed(0)}%, clay ${C.toFixed(0)}%"><i style="flex:${S};background:#e2c27a">Sand ${S.toFixed(0)}%</i><i style="flex:${Si};background:#b99a6b">Silt ${Si.toFixed(0)}%</i><i style="flex:${C};background:#8a5a3c">Clay ${C.toFixed(0)}%</i></div>
-  <dl class="facts">${soc != null ? `<div><dt>Organic carbon</dt><dd>${(soc / 10).toFixed(1)} g/kg</dd></div>` : ''}${ph != null ? `<div><dt>pH (water)</dt><dd>${(ph / 10).toFixed(1)} ${ph / 10 < 5.5 ? 'acidic' : ph / 10 > 7.5 ? 'alkaline' : 'neutral'}</dd></div>` : ''}</dl>
+  <div class="soilbar" role="img" aria-label="${tf('Sand {}%, silt {}%, clay {}%', S.toFixed(0), Si.toFixed(0), C.toFixed(0))}"><i style="flex:${S};background:#e2c27a">${tf('Sand {}%', S.toFixed(0))}</i><i style="flex:${Si};background:#b99a6b">${tf('Silt {}%', Si.toFixed(0))}</i><i style="flex:${C};background:#8a5a3c">${tf('Clay {}%', C.toFixed(0))}</i></div>
+  <dl class="facts">${soc != null ? `<div><dt>Organic carbon</dt><dd>${fx(soc / 10, 1)} g/kg</dd></div>` : ''}${ph != null ? `<div><dt>pH (water)</dt><dd>${fx(ph / 10, 1)} ${T(ph / 10 < 5.5 ? 'acidic' : ph / 10 > 7.5 ? 'alkaline' : 'neutral')}</dd></div>` : ''}</dl>
   <p class="fine">Modelled estimate at 250 m (ISRIC SoilGrids), not a field test.</p>`;
 }
 
@@ -1168,10 +1419,10 @@ async function mineCard(p, ll) {
   const gi = r[3].length ? D.commodities[r[3][0]].g : D.groups.length - 1;
   const box = $('#mineCard'); box.hidden = false; box.style.setProperty('--mc', GROUP_COL[D.groups[gi]] || '#c9a227');
   const coms = r[3].map(c => D.commodities[c].n);
-  box.innerHTML = `<h4>${esc(r[2])}</h4><div class="tags"><span>${esc(MSTAT[r[4]] ? MSTAT[r[4]][0] : r[4])}</span><span>${esc(MKIND[r[5]] || '')}</span>${coms.map(c => `<span>${esc(c)}</span>`).join('')}</div><p class="sub">Loading details…</p>`;
-  $('#placeName').textContent = r[2]; $('#placeSub').textContent = (MKIND[r[5]] || 'Mine') + ' · ' + `${dms(r[1], 'N', 'S')} ${dms(r[0], 'E', 'W')}`;
+  box.innerHTML = `<h4 data-notr>${esc(r[2])}</h4><div class="tags"><span>${esc(MSTAT[r[4]] ? MSTAT[r[4]][0] : r[4])}</span><span>${esc(MKIND[r[5]] || '')}</span>${coms.map(c => `<span>${esc(c)}</span>`).join('')}</div><p class="sub">Loading details…</p>`;
+  $('#placeName').textContent = r[2]; $('#placeSub').textContent = T(MKIND[r[5]] || 'Mine') + ' · ' + `${dms(r[1], 'N', 'S')} ${dms(r[0], 'E', WEST)}`;
   const d = await mines.details(p.k);
-  const row = (k, v) => v ? `<div><dt>${k}</dt><dd>${Array.isArray(v) ? (v.length > 1 ? '<ul>' + v.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>' : esc(v[0])) : esc(v)}</dd></div>` : '';
+  const row = (k, v) => v ? `<div><dt>${k}</dt><dd data-notr>${Array.isArray(v) ? (v.length > 1 ? '<ul>' + v.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>' : esc(v[0])) : esc(v)}</dd></div>` : '';
   box.querySelector('.sub').outerHTML = `<dl>${row('Operator', d.operator)}${row('Owners', d.owners)}${row('Status', d.status)}${row('Production capacity', d.capacity)}${row('Resources & grade', d.resources)}${row('Production history', d.production)}
     ${row('Workings', d.workings)}${row('Mining method', d.miningMethod)}${row('Processing', d.milling)}${row('Deposit type', d.depositType)}${row('Ore minerals', d.ore)}${row('Host rock', d.hostRock)}${row('Commodities', d.commodityDetail)}${row('Years', d.years)}
     ${row('Location', [d.locality, d.admin1, d.country].filter(Boolean).join(', '))}${row('Notes', d.notes)}${row('Information from', d.updated)}</dl>
@@ -1180,9 +1431,9 @@ async function mineCard(p, ll) {
 }
 async function volcCard(p) {
   const box = $('#mineCard'); box.hidden = false; box.style.setProperty('--mc', VSTAT[p.s][1]);
-  const y = p.y == null || p.y === '' ? 'Unknown' : (p.y < 0 ? `${-p.y} BCE` : String(p.y));
-  $('#placeName').textContent = p.n; $('#placeSub').textContent = `${p.t || 'Volcano'} · ${p.co}`;
-  box.innerHTML = `<h4>${esc(p.n)}</h4><div class="tags"><span>${esc(VSTAT[p.s][0])}</span><span>${esc(p.t)}</span></div><p class="sub">Loading details…</p>`;
+  const y = p.y == null || p.y === '' ? T('Unknown') : (p.y < 0 ? tf('{} BCE', -p.y) : String(p.y));
+  $('#placeName').textContent = p.n; $('#placeSub').textContent = `${T(p.t || 'Volcano')} · ${p.co}`;
+  box.innerHTML = `<h4 data-notr>${esc(p.n)}</h4><div class="tags"><span>${esc(VSTAT[p.s][0])}</span><span>${esc(p.t)}</span></div><p class="sub">Loading details…</p>`;
   const d = await volc.details(p.id);
   box.querySelector('.sub').outerHTML = `<dl><div><dt>Last known eruption</dt><dd>${esc(d.erupting || y)}</dd></div><div><dt>Summit</dt><dd>${esc(U.h(p.el))}</dd></div>
     ${d.vei ? `<div><dt>Largest explosion since 1960 (VEI 0–8)</dt><dd>${esc(d.vei)}</dd></div>` : ''}${d.region ? `<div><dt>Region</dt><dd>${esc(d.region)}</dd></div>` : ''}
@@ -1191,12 +1442,12 @@ async function volcCard(p) {
   $('#volc3d').addEventListener('click', () => view3D([place.lng, place.lat], 12.5));
 }
 // fly in low over the place in 3D, then show the camera pad so the view can be turned, tilted and moved
-function view3D(ll, zoom = 14.5) {
+function view3D(ll, zoom = 14.5, quiet) {
   if (state.base !== 'satellite') setBase('satellite');
   if (!state.on.terrain) setToggle('terrain', true);
   if (isMobile()) PANELS.forEach(p => { const el = document.getElementById(p); if (!el.hidden) el.classList.add('peek'); });
   flyCine({ center: ll, zoom, pitch: 62, bearing: map.getBearing() - 35, offset: padOffset() }, true);
-  camera.pad(true);
+  if (!quiet) camera.pad(true);
 }
 const M3D = { pit: ['Open pit', '#ff8a1a'], dump: ['Waste dump', '#c0824a'], tailings: ['Tailings', '#39c0c0'], plant: ['Plant / mine buildings', '#ffd23f'], shaft: ['Shaft', '#ff3b30'], portal: ['Adit / portal', '#ff3b30'], old: ['Old workings', '#c879ff'] };
 async function mine3D(ll) {
@@ -1214,7 +1465,7 @@ async function mine3D(ll) {
     : t.historic === 'mine' ? 'old' : 'plant';
   const feats = [], count = {};
   for (const el of r.elements || []) {
-    const t = el.tags || {}, k = cls(t), lb = (t.name ? t.name + ' · ' : '') + M3D[k][0] + (t['disused:man_made'] || t['abandoned:man_made'] ? ' (abandoned)' : '');
+    const t = el.tags || {}, k = cls(t), lb = (t.name ? t.name + ' · ' : '') + T(M3D[k][0]) + (t['disused:man_made'] || t['abandoned:man_made'] ? T(' (abandoned)') : '');
     const props = { k, col: M3D[k][1], lb };
     if (el.type === 'node') feats.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [el.lon, el.lat] } });
     const rings = el.type === 'way' ? [el.geometry] : el.type === 'relation' ? (el.members || []).filter(m => m.role === 'outer' && m.geometry).map(m => m.geometry) : [];
@@ -1224,8 +1475,8 @@ async function mine3D(ll) {
   }
   map.getSource('m3d').setData({ type: 'FeatureCollection', features: feats });
   m3dInfo.kinds = Object.keys(count); mapKey.render();
-  const summary = Object.entries(count).map(([k, n]) => `${n} ${M3D[k][0].toLowerCase()}${n > 1 ? 's' : ''}`).join(', ');
-  toast(summary ? 'Mapped in OpenStreetMap: ' + summary : 'No pits, dumps or shafts are mapped here in OpenStreetMap yet. The 3D satellite view still shows the site.', 7000);
+  const summary = Object.entries(count).map(([k, n]) => FR ? `${n} × ${T(M3D[k][0]).toLowerCase()}` : `${n} ${M3D[k][0].toLowerCase()}${n > 1 ? 's' : ''}`).join(', ');
+  toast(summary ? tf('Mapped in OpenStreetMap: {}', summary) : 'No pits, dumps or shafts are mapped here in OpenStreetMap yet. The 3D satellite view still shows the site.', 7000);
 }
 
 /* ---------- forecast panel ---------- */
@@ -1248,7 +1499,7 @@ function renderForecast() {
   } else {
     const n = fcTab === 'week' ? 7 : 14, di = Array.from({ length: n }, (_, k) => ti + k).filter(i => i >= 0 && i < dl.time.length);
     fcChart(di.map(i => ({ x: dayName(dl.time[i]), t: dl.temperature_2m_max[i], f: dl.temperature_2m_min[i], p: dl.precipitation_probability_max[i] || 0 })), 'day');
-    $('#fcTable').innerHTML = `<table class="fct"><thead><tr><th>Day</th><th>Sky</th><th>High / low</th><th>Feels</th><th>Rain</th><th>Amount</th><th>Wind</th><th>Gust</th><th>UV</th><th>Sunrise</th><th>Sunset</th><th>Daylight</th></tr></thead><tbody>${di.map(i => { const w = wx(dl.weather_code[i], 1);
+    $('#fcTable').innerHTML = `<table class="fct"><thead><tr><th>Day</th><th>Sky</th><th>High / low</th><th>Feels</th><th>Rain</th><th>Amount</th><th>Wind</th><th>Gust</th><th>UV</th><th>Sunrise</th><th>Sunset</th><th>Day length</th></tr></thead><tbody>${di.map(i => { const w = wx(dl.weather_code[i], 1);
       return `<tr><td>${i === ti ? 'Today' : dayLabel(dl.time[i])}</td><td title="${esc(w.text)}">${ico(w.icon)}</td><td><b>${U.t(dl.temperature_2m_max[i])}</b> / ${U.t(dl.temperature_2m_min[i])}</td><td>${U.t(dl.apparent_temperature_max[i])} / ${U.t(dl.apparent_temperature_min[i])}</td><td>${dl.precipitation_probability_max[i] ?? '--'}%</td><td>${U.p(dl.precipitation_sum[i])}</td><td>${U.w(dl.wind_speed_10m_max[i])} ${compass(dl.wind_direction_10m_dominant[i])}</td><td>${U.w(dl.wind_gusts_10m_max[i])}</td><td>${dl.uv_index_max[i] == null ? '--' : dl.uv_index_max[i].toFixed(0)}</td><td>${hh(dl.sunrise[i])}</td><td>${hh(dl.sunset[i])}</td><td>${dur(dl.daylight_duration[i])}</td></tr>`; }).join('')}</tbody></table>
       <p class="fine">Days 8–14 are less certain than the first week.</p>`;
   }
@@ -1258,13 +1509,13 @@ function fcChart(pts, mode) {
   const s = $('#fcSvg');
   const draw = () => {
     const W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
-    const L = 34, R = 10, T = 16, B = 26, pw = W - L - R, ph = H - T - B, n = pts.length;
+    const L = 34, R = 10, TOP = 16, B = 26, pw = W - L - R, ph = H - TOP - B, n = pts.length;
     const vals = pts.flatMap(p => [p.t, p.f]).filter(v => v != null).map(v => metric ? v : v * 9 / 5 + 32);
     let lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1); if (hi - lo < 4) { hi += 2; lo -= 2; }
-    const X = i => L + (n === 1 ? pw / 2 : i * pw / (n - 1)), Y = v => T + ph - ((metric ? v : v * 9 / 5 + 32) - lo) / (hi - lo) * ph;
+    const X = i => L + (n === 1 ? pw / 2 : i * pw / (n - 1)), Y = v => TOP + ph - ((metric ? v : v * 9 / 5 + 32) - lo) / (hi - lo) * ph;
     const bw = Math.max(2, pw / n * 0.6), every = Math.ceil(n / (W < 520 ? 6 : 12));
-    let out = pts.map((p, i) => `<rect x="${X(i) - bw / 2}" y="${T + ph - p.p / 100 * ph * 0.5}" width="${bw}" height="${p.p / 100 * ph * 0.5}" fill="#3d8bff" opacity=".35"/>`).join('');
-    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = T + ph - k / 4 * ph; out += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${Math.round(v)}°</text>`; }
+    let out = pts.map((p, i) => `<rect x="${X(i) - bw / 2}" y="${TOP + ph - p.p / 100 * ph * 0.5}" width="${bw}" height="${p.p / 100 * ph * 0.5}" fill="#3d8bff" opacity=".35"/>`).join('');
+    for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = TOP + ph - k / 4 * ph; out += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${Math.round(v)}°</text>`; }
     const path = k => pts.map((p, i) => p[k] == null ? '' : `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p[k]).toFixed(1)}`).join('');
     out += `<path d="${path('f')}" fill="none" stroke="${mode === 'day' ? '#4fc1c6' : '#f59a3b'}" stroke-width="2" ${mode === 'day' ? '' : 'stroke-dasharray="4 4"'}/>`;
     out += `<path d="${path('t')}" fill="none" stroke="#e8452c" stroke-width="2.6"/>`;
@@ -1288,7 +1539,7 @@ function setWp(which, p) {
   rt.pick = which === 'from' ? 'to' : 'from'; computeRoute();
 }
 function decode6(s) { let i = 0, lat = 0, lng = 0; const out = []; while (i < s.length) { for (const k of [0, 1]) { let b, sh = 0, r = 0; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); const d = r & 1 ? ~(r >> 1) : r >> 1; if (k) lng += d; else lat += d; } out.push([lng / 1e6, lat / 1e6]); } return out; }
-function routeLang() { const l = (navigator.language || 'en').slice(0, 2); return { fr: 'fr-FR', de: 'de-DE', es: 'es-ES', it: 'it-IT', pt: 'pt-BR', nl: 'nl-NL' }[l] || 'en-US'; }
+function routeLang() { return FR ? 'fr-FR' : 'en-US'; }
 async function routeValhalla(a, b) {
   const req = { locations: [{ lat: a.lat, lon: a.lng }, { lat: b.lat, lon: b.lng }], costing: rt.mode, alternates: 2, directions_options: { units: 'kilometers', language: routeLang() } };
   const d = await getJSON('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(req)), { timeout: 25000 });
@@ -1300,6 +1551,7 @@ async function routeValhalla(a, b) {
 }
 const HEAD = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 function osrmText(st) {
+  if (i18n.mod && i18n.mod.osrmText) return i18n.mod.osrmText(st);
   const m = st.maneuver, t = m.type, mod = m.modifier || '', name = st.name || st.ref || '', onto = name ? ` onto ${name}` : '';
   switch (t) {
     case 'depart': return `Head ${HEAD[Math.round((m.bearing_after || 0) / 45) % 8]}${name ? ' on ' + name : ''}`;
@@ -1334,7 +1586,7 @@ async function routeTomTom(a, b) {
   return d.routes.map(r => {
     const coords = r.legs.flatMap(l => l.points.map(p => [p.longitude, p.latitude]));
     const ins = (r.guidance && r.guidance.instructions) || [];
-    const steps = ins.map((s, i) => ({ text: s.message || s.street || 'Continue', dist: (ins[i + 1] ? ins[i + 1].routeOffsetInMeters : r.summary.lengthInMeters) - s.routeOffsetInMeters, idx: s.pointIndex || 0 }));
+    const steps = ins.map((s, i) => ({ text: s.message || s.street || T('Continue'), dist: (ins[i + 1] ? ins[i + 1].routeOffsetInMeters : r.summary.lengthInMeters) - s.routeOffsetInMeters, idx: s.pointIndex || 0 }));
     const jams = (r.sections || []).filter(s => s.sectionType === 'TRAFFIC').map(s => ({ a: s.startPointIndex, b: s.endPointIndex, mag: s.magnitudeOfDelay || 1 }));
     return { coords, dist: r.summary.lengthInMeters, time: r.summary.travelTimeInSeconds, delay: r.summary.trafficDelayInSeconds || 0, noTraffic: r.summary.noTrafficTravelTimeInSeconds, steps, jams, src: 'tomtom' };
   });
@@ -1346,10 +1598,14 @@ async function computeRoute(keepView) {
   if (state.ttKey) tries.push(routeTomTom);
   if (rt.mode === 'auto') tries.push(routeOSRM);
   tries.push(routeValhalla);
-  let routes = null;
-  for (const f of tries) { try { routes = await f(rt.from, rt.to); if (routes && routes.length) break; } catch (e) { routes = null; } }
+  let routes = null, busy = 0;
+  for (const f of tries) {
+    try { routes = await f(rt.from, rt.to); if (routes && routes.length) break; }
+    // "busy" means the free route service did not answer or said "too many requests"; anything else means it found no way through
+    catch (e) { routes = null; if (!/^HTTP 4(?!29)|no route|NoRoute|NoSegment/i.test(String(e && e.message))) busy++; }
+  }
   if (my !== rt.seq) return;
-  if (!routes || !routes.length) { $('#routeHint').textContent = 'No route found between these places for this travel mode.'; $('#routeOut').hidden = true; return; }
+  if (!routes || !routes.length) { $('#routeHint').textContent = busy === tries.length ? 'Directions are very busy right now. Please try again in a minute.' : 'No route found between these places for this travel mode.'; $('#routeOut').hidden = true; return; }
   routes.forEach(r => { r.cum = [0]; for (let i = 1; i < r.coords.length; i++) r.cum.push(r.cum[i - 1] + hav(r.coords[i - 1], r.coords[i])); });
   rt.routes = routes; rt.sel = 0; $('#routeHint').textContent = 'Drag the A and B markers to adjust. Tap a grey line to pick another route.';
   drawRoutes();
@@ -1362,12 +1618,12 @@ function drawRoutes() {
   map.getSource('routejam').setData({ type: 'FeatureCollection', features: (r.jams || []).map(j => ({ type: 'Feature', properties: { col: j.mag >= 3 ? '#c4001a' : j.mag === 2 ? '#e8452c' : '#f59a3b' }, geometry: { type: 'LineString', coordinates: r.coords.slice(j.a, j.b + 1) } })) });
   $('#routeOut').hidden = false;
   $('#rTime').textContent = dur(r.time);
-  const arr = new Date(Date.now() + r.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  $('#rMeta').textContent = `${U.d(r.dist)} · arrive about ${arr}`;
+  const arr = clockTime(new Date(Date.now() + r.time * 1000));
+  $('#rMeta').textContent = tf('{} · arrive about {}', U.d(r.dist), arr);
   const tn = $('#rTraffic');
-  if (r.src === 'tomtom' && rt.mode === 'auto') { const m = Math.round(r.delay / 60); tn.className = 'traffic-note ' + (m < 3 ? 'ok' : m < 15 ? 'slow' : 'bad'); tn.textContent = m < 1 ? 'Live traffic: roads are clear' : `Live traffic: ${dur(r.delay)} of delays included`; }
-  else { tn.className = 'traffic-note off'; tn.textContent = rt.mode === 'auto' ? 'Typical travel time without live traffic. Add a free TomTom key in Layers for live traffic.' : 'Travel time for ' + (rt.mode === 'bicycle' ? 'cycling' : 'walking') + ' at a steady pace.'; }
-  $('#rAlts').innerHTML = R.length > 1 ? R.map((x, i) => `<li><button type="button" data-ri="${i}" aria-pressed="${i === rt.sel}"><span>Route ${i + 1}${i === 0 ? ' · fastest' : ''}</span><b>${dur(x.time)} · ${U.d(x.dist)}</b></button></li>`).join('') : '';
+  if (r.src === 'tomtom' && rt.mode === 'auto') { const m = Math.round(r.delay / 60); tn.className = 'traffic-note ' + (m < 3 ? 'ok' : m < 15 ? 'slow' : 'bad'); tn.textContent = m < 1 ? 'Live traffic: roads are clear' : tf('Live traffic: {} of delays included', dur(r.delay)); }
+  else { tn.className = 'traffic-note off'; tn.textContent = rt.mode === 'auto' ? 'Typical travel time without live traffic. Add a free TomTom key in Layers for live traffic.' : rt.mode === 'bicycle' ? 'Travel time for cycling at a steady pace.' : 'Travel time for walking at a steady pace.'; }
+  $('#rAlts').innerHTML = R.length > 1 ? R.map((x, i) => `<li><button type="button" data-ri="${i}" aria-pressed="${i === rt.sel}"><span>${tf('Route {}', i + 1)}${i === 0 ? ' · ' + T('fastest') : ''}</span><b>${dur(x.time)} · ${U.d(x.dist)}</b></button></li>`).join('') : '';
   $$('[data-ri]').forEach(b => b.addEventListener('click', () => { rt.sel = +b.dataset.ri; drawRoutes(); }));
   $('#steps').innerHTML = r.steps.map((s, i) => `<li data-si="${i}"><span>${esc(s.text)}</span><span>${s.dist > 0 ? U.d(s.dist) : ''}</span></li>`).join('');
   $$('[data-si]').forEach(li => li.addEventListener('click', () => { const s = r.steps[+li.dataset.si], c = r.coords[Math.min(s.idx, r.coords.length - 1)]; map.flyTo({ center: c, zoom: 17, pitch: 50, duration: 1200 }); }));
@@ -1381,7 +1637,7 @@ function clearRoute() {
 function myLocation() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) { rej(new Error('no gps')); return; }
-    navigator.geolocation.getCurrentPosition(p => res({ lng: p.coords.longitude, lat: p.coords.latitude, label: 'My location' }), rej, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+    navigator.geolocation.getCurrentPosition(p => res({ lng: p.coords.longitude, lat: p.coords.latitude, label: T('My location') }), rej, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
   });
 }
 
@@ -1395,7 +1651,7 @@ const nav = {
     if (isMobile()) $('#route').classList.add('peek');
     try { nav.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     nav.watch = navigator.geolocation.watchPosition(nav.fix, () => toast('Waiting for GPS… make sure location is on.'), { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
-    $('#navInstr').textContent = 'Waiting for GPS…';
+    $('#navInstr').textContent = T('Waiting for GPS…');
   },
   stop() {
     nav.on = false; if (nav.watch != null) navigator.geolocation.clearWatch(nav.watch); nav.watch = null;
@@ -1414,15 +1670,15 @@ const nav = {
     if (best > 70) nav.off++; else nav.off = 0;
     if (nav.off >= 3 && Date.now() - nav.last > 15000) {
       nav.last = Date.now(); nav.off = 0; toast('Off route, finding a new way…');
-      rt.from = { lng: pos[0], lat: pos[1], label: 'My location' }; $('#from').value = 'My location'; computeRoute(true).then(() => { nav.idx = 0; }); return;
+      rt.from = { lng: pos[0], lat: pos[1], label: T('My location') }; $('#from').value = T('My location'); computeRoute(true).then(() => { nav.idx = 0; }); return;
     }
     const total = r.cum[r.cum.length - 1], left = total - r.cum[bi];
-    if (left < 30) { $('#navDist').textContent = ''; $('#navInstr').textContent = 'You have arrived'; $('#navLeft').textContent = ''; setTimeout(() => { if (nav.on) nav.stop(); }, 6000); return; }
+    if (left < 30) { $('#navDist').textContent = ''; $('#navInstr').textContent = T('You have arrived'); $('#navLeft').textContent = ''; setTimeout(() => { if (nav.on) nav.stop(); }, 6000); return; }
     const next = r.steps.find(s => s.idx > bi) || r.steps[r.steps.length - 1];
     $('#navDist').textContent = U.d(Math.max(0, r.cum[Math.min(next.idx, r.cum.length - 1)] - r.cum[bi]));
     $('#navInstr').textContent = next.text;
     const tLeft = r.time * left / total;
-    $('#navLeft').textContent = `${dur(tLeft)} · ${U.d(left)} · arrive ${new Date(Date.now() + tLeft * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    $('#navLeft').textContent = tf('{} · {} · arrive {}', dur(tLeft), U.d(left), clockTime(new Date(Date.now() + tLeft * 1000)));
     map.easeTo({ center: pos, bearing: hd != null && !isNaN(hd) && spd > 1 ? hd : map.getBearing(), pitch: 55, zoom: spd > 20 ? 15.5 : 17, duration: 900 });
   }
 };
@@ -1439,7 +1695,7 @@ const measure = {
     if (map.getSource('measure')) map.getSource('measure').setData({ type: 'FeatureCollection', features: f });
     let t = 0; for (let i = 1; i < p.length; i++) t += hav(p[i - 1], p[i]);
     $('#measureTotal').textContent = U.d(t);
-    $('#measureHint').textContent = p.length < 2 ? 'Tap the map to add points.' : `${p.length} points. Keep tapping to extend the line.`;
+    $('#measureHint').textContent = p.length < 2 ? 'Tap the map to add points.' : tf('{} points. Keep tapping to extend the line.', p.length);
   }
 };
 
@@ -1572,16 +1828,18 @@ const city = {
   load() {
     if (city.api || city.loading) return city.loading;
     setStatus('Loading the 3D city…');
-    city.loading = import('/world/city3d.js?v=20261212').then(m => {
+    // the 3D drawing library comes from a second server if the first one is down
+    const three = window.__THREE ? Promise.resolve() : import('https://unpkg.com/three@0.170.0/build/three.module.min.js').catch(() => import(CDN2 + 'three@0.170.0/build/three.module.min.js')).then(m => { window.__THREE = m; });
+    city.loading = three.then(() => import('/world/city3d.js?v=' + V)).then(m => {
       city.api = m.createCity(map, {
-        mobile: isMobile(), workerUrl: '/world/city3d-worker.js?v=20261212', demUrl: TERR, LngLat: maplibregl.LngLat, beforeId: FIRST_SYMBOL,
+        mobile: isMobile() || LITE, workerUrl: '/world/city3d-worker.js?v=' + V, demUrl: TERR, LngLat: maplibregl.LngLat, beforeId: FIRST_SYMBOL,
         tileUrl: () => { const s = map.getSource('openmaptiles'); return s && s.tiles && s.tiles[0]; },
-        onStatus: t => { if (t) setStatus(t); else if (/3D city/.test($('#statusMsg').textContent)) setStatus(''); },
+        onStatus: t => { if (t) setStatus(t); else if (/3D city/.test(statusNow)) setStatus(''); },
         onActive: on => { city.syncLayers(on); mapKey.render(); }
       });
       window.worldCity = city.api; city.api.setAnimate(state.cityMove); city.api.setShadows(state.cityShadows);
       if (state.on.city) city.api.enable();
-      if (/Loading the 3D city/.test($('#statusMsg').textContent)) setStatus('');
+      if (/Loading the 3D city/.test(statusNow)) setStatus('');
       return city.api;
     }).catch(e => {
       console.warn('3D city', e); city.loading = null; setStatus('');
@@ -1602,11 +1860,11 @@ function buildingCard(b) {
   const box = $('#bldCard'); box.hidden = false; box.style.setProperty('--mc', '#ffd23f');
   const floors = Math.max(1, Math.round((b.height - b.minHeight) / 3.2)), dist = me ? hav([me.lng, me.lat], [b.lng, b.lat]) : null;
   const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  $('#placeName').textContent = 'Building';
-  box.innerHTML = `<h4>About ${U.h(b.height)} tall</h4><div class="tags"><span>${b.estimated ? 'Height estimated' : 'Height from OpenStreetMap'}</span><span>${b.pitched ? 'Pitched roof' : 'Flat roof'}</span></div><dl>
-    ${row('Floors', `about ${floors}`)}${b.minHeight > 0 ? row('Starts at', `${U.h(b.minHeight)} above the ground`) : ''}
-    ${row('Footprint', metric ? `${Math.round(b.area).toLocaleString()} m²` : `${Math.round(b.area * 10.764).toLocaleString()} sq ft`)}
-    ${row('Ground level', `${U.h(b.ground)} above sea level`)}${dist != null ? row('From you', U.d(dist)) : ''}</dl>
+  $('#placeName').textContent = T('Building');
+  box.innerHTML = `<h4>${tf('About {} tall', U.h(b.height))}</h4><div class="tags"><span>${b.estimated ? 'Height estimated' : 'Height from OpenStreetMap'}</span><span>${b.pitched ? 'Pitched roof' : 'Flat roof'}</span></div><dl>
+    ${row('Floors', tf('about {}', floors))}${b.minHeight > 0 ? row('Starts at', tf('{} above the ground', U.h(b.minHeight))) : ''}
+    ${row('Footprint', metric ? `${fmtN(Math.round(b.area))} m²` : `${fmtN(Math.round(b.area * 10.764))} sq ft`)}
+    ${row('Ground level', tf('{} above sea level', U.h(b.ground)))}${dist != null ? row('From you', U.d(dist)) : ''}</dl>
     ${b.estimated ? '<p class="fine">No height is recorded for this building in OpenStreetMap, so it is estimated from its size. Anyone can add it at openstreetmap.org.</p>' : ''}`;
 }
 
@@ -1706,8 +1964,8 @@ const flight = {
     try { map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation(new maplibregl.LngLat(P.lng, P.lat), P.alt, flight.bearing, flight.pitch, 0)); } catch (err) { console.warn(err); }
     if (t - flight.hudAt > 150) {
       flight.hudAt = t; const moving = Math.abs(fwd) + Math.abs(side) > 0.05;
-      $('#fhAlt').textContent = `${U.h(P.alt - g2)} above ground · ${U.h(P.alt)} above sea`;
-      $('#fhSpd').textContent = moving ? U.w(v * 3.6 * Math.min(1, Math.abs(fwd) + Math.abs(side))) : 'Hovering';
+      $('#fhAlt').textContent = tf('{} above ground · {} above sea', U.h(P.alt - g2), U.h(P.alt));
+      $('#fhSpd').textContent = moving ? U.w(v * 3.6 * Math.min(1, Math.abs(fwd) + Math.abs(side))) : T('Hovering');
       $('#fhHdg').textContent = `${Math.round(((flight.bearing % 360) + 360) % 360)}° ${compass(flight.bearing)}`;
     }
     flight.raf = requestAnimationFrame(flight.frame);
@@ -1728,25 +1986,25 @@ const tri = c => `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 9.
 const KEYS = {
   wind: () => {
     const n = k => metric ? k : Math.round(k / 1.609), u = metric ? 'km/h' : 'mph', b = WIND_COL.map(x => x[0]);
-    const labels = b.map((v, i) => i === 0 ? `under ${n(v)}` : i === b.length - 1 ? `over ${n(b[i - 1])}` : `${n(b[i - 1])}–${n(v)}`);
-    return { t: `Wind speed (${u})`, h: kChips(WIND_COL.map((x, i) => [x[1], labels[i]]), 'lines'), n: map.getZoom() > WIND_MAXZ ? 'Zoom out to see the moving streaks.' : 'Streaks pause while the map moves.' };
+    const labels = b.map((v, i) => i === 0 ? tf('under {}', n(v)) : i === b.length - 1 ? tf('over {}', n(b[i - 1])) : `${n(b[i - 1])}–${n(v)}`);
+    return { t: tf('Wind speed ({})', u), h: kChips(WIND_COL.map((x, i) => [x[1], labels[i]]), 'lines'), n: map.getZoom() > WIND_MAXZ ? 'Zoom out to see the moving streaks.' : 'Streaks pause while the map moves.' };
   },
   wxmap: () => {
     const v = WXV[state.wxVar], st = v.stops, mid = st[Math.floor(st.length / 2)][0];
-    const when = wxData.times.length && wxData.idx() !== wxData.nowIdx() ? ' · ' + $('#wxTime').textContent : '';
-    return { t: `Weather map: ${v.name}${when}`, h: kBar(st.map(x => x[1]), [v.fmt(st[0][0]), v.fmt(mid), v.fmt(st[st.length - 1][0])]) };
+    const when = wxData.times.length && wxData.idx() !== wxData.nowIdx() ? ' · ' + timeBar.label : '';
+    return { t: tf('Weather map: {}', T(v.name)) + when, h: kBar(st.map(x => x[1]), [v.fmt(st[0][0]), v.fmt(mid), v.fmt(st[st.length - 1][0])]) };
   },
   radar: () => ({ t: 'Rain radar', h: kBar(['#9fe3ff', '#34a5ff', '#0a52d6', '#ffe24a', '#ff8a1f', '#e8261d', '#c41fc4'], ['Light', 'Heavy', 'Storm, hail']),
     n: 'Each radar dot is about 1 km wide, so it looks soft up close. It fades as you zoom in.' }),
   traffic: () => ({ t: 'Live traffic', h: kChips([['#36b84a', 'Flowing'], ['#f5a623', 'Slow'], ['#e8452c', 'Very slow'], ['#8b0d0d', 'Stopped or closed']], 'lines') }),
   daynight: () => ({ t: 'Day & night', h: kChips([[night(0), 'Daylight'], [night(0.2), 'Twilight'], [night(0.37), 'Deep twilight'], [night(0.5), 'Night']]), n: 'Shown when zoomed out; it fades as you zoom in.' }),
-  geo: () => ({ t: 'Live satellite clouds', h: kBar(IR_COLS, [U.t(-92) + ' cold, high tops', U.t(57) + ' warm ground']),
+  geo: () => ({ t: 'Live satellite clouds', h: kBar(IR_COLS, [tf('{} cold, high tops', U.t(-92)), tf('{} warm ground', U.t(57))]),
     n: 'Americas: true colour by day, lights at night. Asia-Pacific: infrared, where coloured clouds are the coldest and highest storm tops.' }),
   terrain: () => { const ex = map.terrain ? map.terrain.exaggeration : terrainExag();
-    return { t: '3D terrain', h: kNote(ex > 1.01 ? `Heights are raised ×${ex.toFixed(1)} at this distance so hills stay readable. Zoom in past level 12 for true scale.` : 'Heights are at true scale.') }; },
+    return { t: '3D terrain', h: kNote(ex > 1.01 ? tf('Heights are raised ×{} at this distance so hills stay readable. Zoom in past level 12 for true scale.', fx(ex, 1)) : 'Heights are at true scale.') }; },
   contours: () => {
     const z = Math.floor(map.getZoom()), s = CONTOUR_STEPS[Math.min(15, Math.max(7, z))], u = metric ? 'm' : 'ft';
-    return { t: 'Contour lines', h: z < 7 ? kNote('Zoom in closer to see them.') : kChips([['rgba(255,236,190,.9)', `every ${s[0].toLocaleString()} ${u}`, 'height:1.5px'], ['rgba(255,236,190,.9)', `thick: every ${s[1].toLocaleString()} ${u}`, 'height:3px']], 'lines') };
+    return { t: 'Contour lines', h: z < 7 ? kNote('Zoom in closer to see them.') : kChips([['rgba(255,236,190,.9)', tf('every {} {}', fmtN(s[0]), u), 'height:1.5px'], ['rgba(255,236,190,.9)', tf('thick: every {} {}', fmtN(s[1]), u), 'height:3px']], 'lines') };
   },
   relief: () => ({ t: 'Elevation colours', h: kBar(['#2f7d4a 0%', '#5f9e4f 10%', '#a9b966 22%', '#d4c482 33%', '#b98b55 50%', '#8e6a4c 67%', '#9c948c 80%', '#e9e9e9 90%', '#ffffff 100%'], [U.h(0), U.h(800), U.h(2500), U.h(6000)]) }),
   rivers: () => ({ t: 'Rivers & streams', h: kChips([['#29a3ff', 'River', 'height:4px'], ['#29a3ff', 'Stream', 'height:2px']], 'lines') }),
@@ -1785,7 +2043,15 @@ const mapKey = {
     const html = items.map(k => `<div class="ke"><b>${esc(k.t)}</b>${k.h}${k.n ? kNote(k.n) : ''}</div>`).join('');
     $('#mapKeyN').textContent = items.length;
     if (html !== mapKey.html) { mapKey.html = html; $('#mapKeyBody').innerHTML = html; }
-    mapKey.setOpen(mapKey.open, true);
+    mapKey.setOpen(mapKey.open, true); mapKey.fit();
+  },
+  // on a wide screen the open key stops above the camera buttons, however many layers are listed
+  fit() {
+    const box = $('#mapKey'); if (!box) return;
+    if (isMobile() || document.body.classList.contains('rp')) { box.style.maxHeight = ''; return; }
+    const ctl = document.querySelector('.maplibregl-ctrl-bottom-right'); if (!ctl || !ctl.children.length) return;
+    const top = Math.min(...[...ctl.children].map(c => c.getBoundingClientRect().top).filter(v => v > 0));
+    if (isFinite(top)) box.style.maxHeight = Math.max(110, Math.round(top - box.getBoundingClientRect().top - 10)) + 'px';
   },
   setOpen(v, quiet) {
     mapKey.open = !!v; if (!quiet) LS.set('keyOpen', mapKey.open);
@@ -1796,12 +2062,18 @@ const mapKey = {
     $('#mapKeyHead').addEventListener('click', () => mapKey.setOpen(!mapKey.open));
     $('#mapKeyBody').addEventListener('click', e => { if (e.target.closest('[data-kclear]')) { map.getSource('m3d').setData({ type: 'FeatureCollection', features: [] }); m3dInfo.kinds = []; mapKey.render(); } });
     map.on('zoomend', mapKey.render);
+    addEventListener('resize', mapKey.fit);
   }
 };
 
 /* ---------- map interaction ---------- */
 function bindMap() {
-  map.on('movestart', e => { if (e.originalEvent) cine.token++; });
+  map.on('movestart', e => {
+    if (!e.originalEvent) return; cine.token++;
+    // the first time the visitor moves the map: the welcome sheet steps aside and the live readout appears
+    if (!readout.armed) { readout.armed = true; if (readout.active && readout.touch) readout.onCenter(); }
+    if (ui.auto) { ui.auto = false; if (isMobile()) closePanel('discover'); }
+  });
   map.on('click', e => {
     if (flight.on) return;
     if (measure.on) { measure.add(e.lngLat); return; }
@@ -1815,14 +2087,100 @@ function bindMap() {
     if (!$('#route').hidden && !nav.on && (!rt.from || !rt.to)) { setWp(rt.from ? 'to' : 'from', { lng: e.lngLat.lng, lat: e.lngLat.lat, label: fmtLL(e.lngLat.lng, e.lngLat.lat) }); return; }
     const b = city.api && city.api.active ? city.api.pick(e.point) : null;
     if (b) { openPlace({ lng: b.lng, lat: b.lat }, { building: b }); return; }
-    openPlace(e.lngLat);
+    readout.armed = true; openPlace(e.lngLat);
   });
   ['mines-cl', 'mines-pt', 'volc', 'route-alt'].forEach(id => { map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; }); map.on('mouseleave', id, () => { map.getCanvas().style.cursor = measure.on ? 'crosshair' : ''; }); });
 }
 
 /* ---------- UI wiring ---------- */
-function unitsLabel() { $('#unitsLbl').textContent = metric ? '°C · km' : '°F · mi'; }
+/* ---------- showcases: one tap from the welcome sheet to the best sights ---------- */
+const TOURS = [
+  { id: 'paris', t: 'Fly over Paris', s: 'A living city in 3D, with flight mode', cam: { center: [2.2950, 48.8566], zoom: 15.6, pitch: 64, bearing: -32 }, fly: true },
+  { id: 'ouaga', t: 'Ouagadougou in 3D', s: 'Every building, with moving traffic', cam: { center: [-1.5236, 12.3703], zoom: 16, pitch: 60, bearing: 24 } },
+  { id: 'abidjan', t: 'The port of Abidjan', s: 'Ships, cranes and containers at work', cam: { center: [-4.0236, 5.3010], zoom: 16.2, pitch: 62, bearing: -24 } },
+  { id: 'wind', t: 'Wind and weather, live', s: 'The whole planet, right now', cam: { center: [-4, 14], zoom: [1.2, 2.1], pitch: 0, bearing: 0 }, on: ['globe', 'wind', 'wxmap'], off: ['citylights', 'nightlights', 'photo'], wxVar: 'temp' },
+  { id: 'night', t: 'The Earth at night', s: 'City lights seen from space', cam: { center: [12, 30], zoom: [1.4, 2.4], pitch: 0, bearing: 0 }, on: ['globe', 'citylights'], off: ['wind', 'wxmap', 'daynight', 'photo'] },
+  { id: 'kili', t: 'Kilimanjaro in 3D', s: 'The highest mountain in Africa', v3d: [[37.355, -3.066], 11.4] },
+  { id: 'mine', t: 'A giant open-pit mine', s: 'Bingham Canyon, United States', v3d: [[-112.15, 40.523], 12.8] },
+  { id: 'etna', t: 'Etna, an active volcano', s: 'Sicily, Italy', v3d: [[14.995, 37.751], 11.8], on: ['volcanoes'] }
+];
+function runTour(id) {
+  const t = TOURS.find(x => x.id === id); if (!t) return;
+  ui.auto = false; readout.armed = true;
+  if (flight.on) flight.stop();
+  PANELS.forEach(p => { if (isMobile() || p === 'info') closePanel(p, p !== 'info'); });
+  (t.off || []).forEach(k => { if (state.on[k]) setToggle(k, false); });
+  (t.on || []).forEach(k => { if (!state.on[k]) setToggle(k, true); });
+  if (t.wxVar && state.wxVar !== t.wxVar) { state.wxVar = t.wxVar; LS.set('wxVar', t.wxVar); $('#wxVar').value = t.wxVar; wxData.emit(); }
+  if (t.v3d) { view3D(t.v3d[0], t.v3d[1], true); return; }
+  if (t.fly || t.id === 'ouaga' || t.id === 'abidjan') { if (!state.on.city) setToggle('city', true); if (state.base === 'topo' || state.base === 'dark') setBase('satellite'); }
+  const c = t.cam, zoom = Array.isArray(c.zoom) ? c.zoom[isMobile() ? 0 : 1] : c.zoom;
+  flyCine({ center: c.center, zoom, pitch: c.pitch, bearing: c.bearing }, !t.fly && zoom > 8);
+  if (t.fly) {
+    const tk = cine.token; toast('Arriving over Paris. Flight mode starts by itself: use the sticks or the keys to fly.', 6000);
+    const start = () => { if (tk === cine.token && !flight.on) setTimeout(() => { if (tk === cine.token && !flight.on) flight.start(); }, 900); };
+    if (reduceMotion) start(); else map.once('moveend', start);
+  }
+}
+/* ---------- share: a link that reopens this exact view (base map, layers, camera, and the place if one is open) ---------- */
+function shareUrl(what) {
+  const page = location.origin + location.pathname.replace(/\/index\.html$/, '');
+  if (what === 'site') return page;
+  const q = new URLSearchParams({ b: state.base, l: DEFS.filter(d => state.on[d.id]).map(d => d.id).join('.') });
+  if (what === 'place' && place) q.set('p', place.lat.toFixed(5) + ',' + place.lng.toFixed(5));
+  const c = map.getCenter();
+  return page + '?' + q + (location.hash || `#${map.getZoom().toFixed(2)}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`);
+}
+async function share(what) {
+  const url = shareUrl(what), text = what === 'place' && place && place.title ? place.title : T('The whole Earth, live and in 3D');
+  if (navigator.share) { try { await navigator.share({ title: 'Dounya Explorer', text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it in a message to share.'); }
+  catch (e) { window.prompt(T('Copy this link to share:'), url); }
+}
+const ui = {
+  auto: false, padded: false,
+  // which copy of the globe weather is in use, shown under More, About
+  feed() { const el = $('#feedNote'), s = wxData.src; if (!el || !s) return; el.hidden = false; el.textContent = s === 'shared' ? 'Globe weather: shared copy, refreshed every hour.' : s === 'saved' ? 'Globe weather: the copy saved on this device less than an hour ago.' : 'Globe weather: fetched directly from the weather service.'; },
+  units() { $$('[data-units]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.units === 'm') === metric))); },
+  setUnits(m) {
+    if (m === metric) return;
+    metric = m; LS.set('metric', metric); ui.units(); if (scale) scale.setUnit(metric ? 'metric' : 'imperial');
+    if (lastWx && !$('#info').hidden) renderWeather(lastWx); if (!$('#fc').hidden) renderForecast();
+    wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw(); mapKey.render();
+    if (map.getSource('contours')) { map.getSource('contours').setTiles([contourUrl()]); map.setLayoutProperty('contour-labels', 'text-field', ['concat', ['number-format', ['get', 'ele'], {}], metric ? ' m' : ' ft']); }
+  },
+  setLang(l) { if (l === LANG) return; LS.set('lang', l); location.reload(); },
+  tours() {
+    const box = $('#tours'); if (box.childElementCount) return;
+    box.innerHTML = TOURS.map(t => `<button type="button" class="tour" data-tour="${t.id}"><img src="/world/img/${t.id}.webp?v=1" alt="" width="320" height="200" loading="lazy" decoding="async"><b>${esc(T(t.t))}</b><small>${esc(T(t.s))}</small></button>`).join('');
+  },
+  discover(open) { if (open) { ui.tours(); openPanel('discover'); $('#discover').scrollTop = 0; } else closePanel('discover'); },
+  // after the loading screen: follow a shared link, or greet a first-time visitor
+  first() {
+    if (linked.tour) { runTour(linked.tour); }
+    else if (linked.place) { const [la, lo] = linked.place.split(',').map(Number); if (isFinite(la) && isFinite(lo) && Math.abs(la) <= 90) { readout.armed = true; openPlace({ lng: lo, lat: la }); } }
+    else if (!LS.get('seen', 0) && !linked.hash) setTimeout(() => { if (!flight.on && PANELS.every(p => document.getElementById(p).hidden)) { ui.auto = true; ui.discover(true); } }, 700);
+    LS.set('seen', 1);
+  }
+};
 function bindUI() {
+  $('#discoverBtn').addEventListener('click', () => { ui.auto = false; ui.discover(!!$('#discover').hidden); });
+  $('#brandBtn').addEventListener('click', () => { ui.auto = false; ui.discover(!!$('#discover').hidden); });
+  $('#tours').addEventListener('click', e => { const b = e.target.closest('[data-tour]'); if (b) runTour(b.dataset.tour); });
+  $('#whereAmI').addEventListener('click', () => { ui.auto = false; readout.armed = true; if (isMobile()) closePanel('discover'); if (geo) geo.trigger(); });
+  $('#discShare').addEventListener('click', () => share('site'));
+  $('#moreBtn').addEventListener('click', () => $('#more').hidden ? openPanel('more') : closePanel('more'));
+  $$('[data-lang]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.lang === LANG)); b.addEventListener('click', () => ui.setLang(b.dataset.lang)); });
+  $$('[data-units]').forEach(b => b.addEventListener('click', () => ui.setUnits(b.dataset.units === 'm')));
+  $('#shareBtn').addEventListener('click', () => share('view'));
+  $('#sharePlace').addEventListener('click', () => share('place'));
+  $('#moreMeasure').addEventListener('click', () => { closePanel('more'); measure.start(); });
+  $('#liteTg').checked = LITE;
+  $('#liteTg').addEventListener('change', e => {
+    LS.set('lite', e.target.checked);
+    if (e.target.checked) { state.on.wind = false; LS.set('on', state.on); LS.set('cityShadows', false); }
+    location.reload();
+  });
   attachAC($('#q'), $('#results'), it => { $('#q').value = it.title; $('#clearQ').hidden = false; openPlace({ lng: it.lng, lat: it.lat }, { title: it.title, address: it.address, kind: it.kind }); goTo(it); });
   $('#q').addEventListener('input', () => { $('#clearQ').hidden = !$('#q').value; });
   $('#clearQ').addEventListener('click', () => { $('#q').value = ''; $('#clearQ').hidden = true; $('#q').focus(); });
@@ -1830,7 +2188,7 @@ function bindUI() {
   attachAC($('#from'), $('#wpResults'), it => setWp('from', { lng: it.lng, lat: it.lat, label: it.title }));
   attachAC($('#to'), $('#wpResults'), it => setWp('to', { lng: it.lng, lat: it.lat, label: it.title }));
   $('#fromMe').addEventListener('click', async () => {
-    $('#from').value = 'Finding your location…';
+    $('#from').value = T('Finding your location…');
     try { setWp('from', await myLocation()); } catch (e) { $('#from').value = ''; toast('Location is off or not allowed. Turn on location for this site in your browser settings.'); }
   });
   $('#swap').addEventListener('click', () => { const a = rt.from, b = rt.to; rt.from = b; rt.to = a; $('#from').value = b ? b.label : ''; $('#to').value = a ? a.label : ''; if (b) wpMarker('from', [b.lng, b.lat]); if (a) wpMarker('to', [a.lng, a.lat]); computeRoute(); });
@@ -1843,7 +2201,7 @@ function bindUI() {
     if (!rt.from) { try { setWp('from', await myLocation()); } catch (e) { $('#from').focus(); } }
   });
   $('#fromHere').addEventListener('click', () => { openPanel('route'); setWp('from', { lng: place.lng, lat: place.lat, label: place.title || fmtLL(place.lng, place.lat) }); $('#to').focus(); });
-  $('#copyCoords').addEventListener('click', async () => { try { await navigator.clipboard.writeText(fmtLL(place.lng, place.lat)); toast('Coordinates copied: ' + fmtLL(place.lng, place.lat)); } catch (e) { toast(fmtLL(place.lng, place.lat)); } });
+  $('#copyCoords').addEventListener('click', async () => { try { await navigator.clipboard.writeText(fmtLL(place.lng, place.lat)); toast(tf('Coordinates copied: {}', fmtLL(place.lng, place.lat))); } catch (e) { toast(fmtLL(place.lng, place.lat)); } });
   $('#flyTerrain').addEventListener('click', () => view3D([place.lng, place.lat]));
   $('#fullFc').addEventListener('click', openForecast);
   $$('[data-fct]').forEach(b => b.addEventListener('click', () => { fcTab = b.dataset.fct; renderForecast(); }));
@@ -1857,12 +2215,6 @@ function bindUI() {
   $('#measureClear').addEventListener('click', () => { measure.pts = []; measure.draw(); });
   $$('[data-close]').forEach(b => b.addEventListener('click', () => closePanel(b.dataset.close)));
   $$('[data-grab]').forEach(g => g.addEventListener('click', () => document.getElementById(g.dataset.grab).classList.toggle('peek')));
-  $('#unitsBtn').addEventListener('click', () => {
-    metric = !metric; LS.set('metric', metric); unitsLabel(); if (scale) scale.setUnit(metric ? 'metric' : 'imperial');
-    if (lastWx && !$('#info').hidden) renderWeather(lastWx); if (!$('#fc').hidden) renderForecast();
-    wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw(); mapKey.render();
-    if (map.getSource('contours')) { map.getSource('contours').setTiles([contourUrl()]); map.setLayoutProperty('contour-labels', 'text-field', ['concat', ['number-format', ['get', 'ele'], {}], metric ? ' m' : ' ft']); }
-  });
   $('#cityMove').checked = state.cityMove; $('#cityShadow').checked = state.cityShadows;
   $('#cityMove').addEventListener('change', e => { state.cityMove = e.target.checked; LS.set('cityMove', state.cityMove); if (city.api) city.api.setAnimate(state.cityMove); });
   $('#cityShadow').addEventListener('change', e => { state.cityShadows = e.target.checked; LS.set('cityShadows', state.cityShadows); if (city.api) city.api.setShadows(state.cityShadows); });
@@ -1886,11 +2238,16 @@ function bindUI() {
     const open = PANELS.filter(p => !document.getElementById(p).hidden);
     if (open.length) closePanel(open[open.length - 1]); else if (!$('#camPad').hidden) camera.pad(false);
   });
-  const tick = () => { const n = new Date(); $('#clock').textContent = n.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' local · ' + String(n.getUTCHours()).padStart(2, '0') + ':' + String(n.getUTCMinutes()).padStart(2, '0') + ' UTC'; };
+  const tick = () => { const n = new Date(); $('#clock').textContent = tf('{} local · {} UTC', clockTime(n), String(n.getUTCHours()).padStart(2, '0') + ':' + String(n.getUTCMinutes()).padStart(2, '0')); };
   tick(); setInterval(tick, 30000);
 }
 
-renderToggles(); renderStatusChips(); unitsLabel();
-bindUI();
-init().catch(e => { console.error(e); $('#bootMsg').textContent = 'The map could not start. Check your connection and reload.'; });
+/* ---------- start: language first, then the page controls, then the map ---------- */
+(async () => {
+  document.body.classList.toggle('lite', LITE);
+  await i18n.load(); i18n.start();
+  renderToggles(); renderStatusChips(); bindUI(); ui.units();
+  await ensureLibs();
+  await init();
+})().catch(e => { console.error(e); const m = $('#bootMsg'); if (m) m.textContent = T('The map could not start. Check your connection and reload.'); });
 }

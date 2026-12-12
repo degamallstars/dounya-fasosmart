@@ -1,10 +1,11 @@
-/* World explorer: living 3D city.
+/* Dounya Explorer: living 3D city.
    Detailed buildings (roofs, windows, lit at night), trees, bridges, moving cars, buses, trucks,
    trains, trams and boats, plus ports (quays, cranes at work, container yards, ships) and parked
    aircraft, drawn with three.js inside the MapLibre map from OpenStreetMap data (OpenFreeMap tiles).
    Building shapes and heights are real map data (estimated where no height is recorded). Vehicles,
    ships, cranes and planes are a simulation of how the place works, not live positions. */
-import * as THREE from 'https://unpkg.com/three@0.170.0/build/three.module.min.js';
+// three.js is loaded by app.js (from a second server if the first one is down) and handed over here
+const THREE = window.__THREE;
 
 const Z = 14, C = 40075016.686, RAD = Math.PI / 180;
 const mercX = lng => (lng + 180) / 360;

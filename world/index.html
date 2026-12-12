@@ -3,14 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>World explorer</title>
-<meta name="description" content="Explore any place on Earth from a 3D globe: satellite imagery, street map with 3D buildings, terrain and contour lines, live weather and rain radar, satellite clouds, night lights, mines and minerals, directions and live GPS.">
+<title>Dounya Explorer · The whole Earth, live and in 3D</title>
+<meta name="description" content="Explore any place on Earth from a 3D globe: satellite views, living 3D cities you can fly over, live weather and wind, rain radar, night lights, terrain, mines, volcanoes, directions and GPS. Free, in English and French.">
 <meta name="theme-color" content="#0d1b2a">
+<link rel="canonical" href="https://fasosmart.bf/world">
+<link rel="icon" href="/world/icons/icon.svg?v=1" type="image/svg+xml">
+<link rel="icon" href="/world/icons/icon-192.png?v=1" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/world/icons/apple-touch-icon.png?v=1">
+<link rel="manifest" href="/world/manifest.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Dounya Explorer">
+<meta property="og:title" content="Dounya Explorer · The whole Earth, live and in 3D">
+<meta property="og:description" content="Fly over living 3D cities, watch the wind and weather move, see the Earth at night. · Survolez des villes en 3D, regardez le vent et la météo en direct, voyez la Terre de nuit.">
+<meta property="og:url" content="https://fasosmart.bf/world">
+<meta property="og:image" content="https://fasosmart.bf/world/icons/share.jpg?v=1">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_GB">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Dounya Explorer · The whole Earth, live and in 3D">
+<meta name="twitter:description" content="Fly over living 3D cities, watch the wind and weather move, see the Earth at night. · Survolez des villes en 3D, regardez le vent et la météo en direct.">
+<meta name="twitter:image" content="https://fasosmart.bf/world/icons/share.jpg?v=1">
+<script>
+/* language: a link (?lang=fr), then the visitor's saved choice, then the browser's language */
+(function () {
+  var l = '';
+  try { l = new URLSearchParams(location.search).get('lang') || JSON.parse(localStorage.getItem('wx.lang') || '""'); } catch (e) {}
+  document.documentElement.lang = /^fr/i.test(l || navigator.language || 'en') ? 'fr' : 'en';
+  /* the map style starts downloading now, while the rest of the page loads */
+  try { window.__style = fetch('https://tiles.openfreemap.org/styles/liberty').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); } catch (e) {}
+})();
+</script>
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+<link rel="preconnect" href="https://unpkg.com" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-<link rel="stylesheet" href="/world/app.css?v=20261212">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css'">
+<link rel="stylesheet" href="/world/app.css?v=20261213">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -24,42 +56,104 @@
     <symbol id="i-rain" viewBox="0 0 32 32"><path d="M9 20a6 6 0 0 1-.6-12A8 8 0 0 1 24 7.3 6.4 6.4 0 0 1 24.5 20z" fill="#9fb0c4"/><g stroke="#3d8bff" stroke-width="2.2" stroke-linecap="round"><path d="M11 23l-1.5 4M17 23l-1.5 4M23 23l-1.5 4"/></g></symbol>
     <symbol id="i-snow" viewBox="0 0 32 32"><path d="M9 20a6 6 0 0 1-.6-12A8 8 0 0 1 24 7.3 6.4 6.4 0 0 1 24.5 20z" fill="#cfd8e3"/><g fill="#8fd3ff"><circle cx="10" cy="25" r="1.8"/><circle cx="16" cy="28" r="1.8"/><circle cx="22" cy="25" r="1.8"/></g></symbol>
     <symbol id="i-storm" viewBox="0 0 32 32"><path d="M9 19a6 6 0 0 1-.6-12A8 8 0 0 1 24 6.3 6.4 6.4 0 0 1 24.5 19z" fill="#6f7f93"/><path d="M17 17l-5 8h4.5l-2 6 7-9h-4.5l2-5z" fill="#ffd23f"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#1B650C"/><path d="M24 5C24 5 11 11 10 24 9 35 15 43 24 43Z" fill="#FF8730"/><g fill="none" stroke="#fff" stroke-linejoin="round"><path stroke-width="1.9" d="M24 5C24 5 37 11 38 24 39 35 33 43 24 43V5Z"/><path stroke-width="1.5" d="M24 5C29.5 11 31 17 31 24S29 38 24 43M24 15h11M24 24h14M24 33h13"/></g></symbol>
     <symbol id="i-me" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   </defs>
 </svg>
 
 <div id="map" role="application" aria-label="World map"></div>
 
-<div id="boot" class="boot"><p class="boot-name">World explorer</p><p id="bootMsg">Loading the globe…</p></div>
+<div id="boot" class="boot">
+  <svg class="boot-logo" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-logo"/></svg>
+  <p class="boot-name">Dounya Explorer</p>
+  <p id="bootMsg"></p>
+  <div class="boot-bar" aria-hidden="true"><i></i></div>
+</div>
+<script>document.getElementById('bootMsg').textContent = document.documentElement.lang === 'fr' ? 'Chargement du globe…' : 'Loading the globe…';</script>
 
 <header class="top">
   <form id="searchForm" class="search" autocomplete="off" role="search">
-    <svg class="glass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+    <button id="brandBtn" type="button" class="brand" aria-label="Dounya Explorer: discover" aria-controls="discover" title="Dounya Explorer"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-logo"/></svg></button>
     <input id="q" type="search" placeholder="Search a place, address, or lat, lon" aria-label="Search a place" enterkeyhint="search" autocomplete="off">
     <button id="clearQ" type="button" class="icon-btn" aria-label="Clear search" hidden>&times;</button>
+    <svg class="glass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
   </form>
-  <ul id="results" class="results" role="listbox" hidden></ul>
+  <ul id="results" class="results" role="listbox" hidden data-notr></ul>
 </header>
 
-<div class="tools" id="tools">
-  <button id="routeBtn" class="tool" type="button" aria-expanded="false" aria-controls="route">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l10 10-10 10L2 12z" fill="currentColor"/><path d="M9 14v-2.5a1.5 1.5 0 0 1 1.5-1.5H15m-2-2l2 2-2 2" fill="none" stroke="var(--solid)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>Directions</span>
+<nav class="tools" id="tools" aria-label="Main tools">
+  <button id="discoverBtn" class="tool" type="button" aria-expanded="false" aria-controls="discover">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.800 8.200l-2.200 5.400-5.400 2.200 2.200-5.400z" fill="currentColor"/></svg>
+    <span>Discover</span>
   </button>
   <button id="layersBtn" class="tool" type="button" aria-expanded="false" aria-controls="layers">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z" fill="currentColor"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
     <span>Layers</span>
   </button>
+  <button id="routeBtn" class="tool" type="button" aria-expanded="false" aria-controls="route">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l10 10-10 10L2 12z" fill="currentColor"/><path d="M9 14v-2.5a1.5 1.5 0 0 1 1.5-1.5H15m-2-2l2 2-2 2" fill="none" stroke="var(--solid)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Directions</span>
+  </button>
   <button id="timeBtn" class="tool" type="button" aria-expanded="false" aria-controls="time">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>Time travel</span>
+    <span data-tk="nav:Time travel">Time travel</span>
   </button>
   <button id="measureBtn" class="tool" type="button" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17L17 3l4 4L7 21z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
     <span>Measure</span>
   </button>
-  <button id="unitsBtn" class="tool" type="button" aria-label="Switch units"><span id="unitsLbl">°C · km</span></button>
-</div>
+  <button id="moreBtn" class="tool" type="button" aria-expanded="false" aria-controls="more">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>
+    <span>More</span>
+  </button>
+</nav>
+
+<section id="discover" class="panel discover" hidden aria-label="Discover">
+  <div class="grab" aria-hidden="true" data-grab="discover"></div>
+  <div class="panel-head">
+    <div class="disc-brand">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-logo"/></svg>
+      <div><h2 data-notr>Dounya Explorer</h2><p class="sub">The whole Earth, live and in 3D</p></div>
+    </div>
+    <div class="disc-right">
+      <div class="lang-mini" role="group" aria-label="Language" data-notr><button type="button" data-lang="en" aria-label="English">EN</button><button type="button" data-lang="fr" aria-label="Français">FR</button></div>
+      <button class="icon-btn" data-close="discover" type="button" aria-label="Close">&times;</button>
+    </div>
+  </div>
+  <div class="tours" id="tours"></div>
+  <div class="actions">
+    <button type="button" id="whereAmI" class="chip brandc"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-me"/></svg><span>Show where I am</span></button>
+    <button type="button" id="discShare" class="chip"><span>Share with a friend</span></button>
+  </div>
+  <h3>How it works</h3>
+  <ul class="tips">
+    <li><b>1</b><span>Tap anywhere on the map for the address, live weather, soil and more.</span></li>
+    <li><b>2</b><span>Zoom from the whole planet down to streets, buildings and trees in 3D.</span></li>
+    <li><b>3</b><span>Open Layers for rain radar, night lights, mines, volcanoes and more.</span></li>
+    <li><b>4</b><span>Press the plane button to fly over any place.</span></li>
+  </ul>
+</section>
+
+<section id="more" class="panel more" hidden aria-label="More">
+  <div class="panel-head"><h2>More</h2><button class="icon-btn" data-close="more" type="button" aria-label="Close">&times;</button></div>
+  <h3>Language</h3>
+  <div class="modes two" role="group" aria-label="Language" data-notr><button type="button" data-lang="en">English</button><button type="button" data-lang="fr">Français</button></div>
+  <h3>Units</h3>
+  <div class="modes two" role="group" aria-label="Units" data-notr><button type="button" data-units="m">°C · km</button><button type="button" data-units="i">°F · mi</button></div>
+  <h3>Tools</h3>
+  <div class="actions">
+    <button type="button" id="shareBtn" class="chip primary">Share this view</button>
+    <button type="button" id="moreMeasure" class="chip">Measure a distance</button>
+  </div>
+  <div class="toggles more-tg">
+    <label class="tg"><input type="checkbox" id="liteTg"><span class="sw"></span><span><b>Data saver</b><small>Fewer effects and less data, for slower phones and connections</small></span></label>
+  </div>
+  <h3>About</h3>
+  <p class="fine first">Dounya Explorer shows the whole Earth with free, open data from space agencies, weather services and OpenStreetMap. In the 3D city, cars, trains, ships and planes are a simulation of how the place works, not live positions.</p>
+  <p class="fine">Imagery © Esri, Vantor, Earthstar Geographics · Map © OpenStreetMap contributors, OpenFreeMap, OpenTopoMap · Elevation: AWS Terrain Tiles · Weather: Open-Meteo, RainViewer · Satellite: NASA GIBS · Mines: USGS · Volcanoes: Smithsonian · Soil: ISRIC · Search: Photon, Nominatim · Routes: OSRM, Valhalla (FOSSGIS)</p>
+  <p class="fine" id="feedNote" hidden></p>
+  <p class="fine"><a href="/" class="plain-link" data-notr>Dounya FasoSmart</a></p>
+</section>
 
 <section id="layers" class="panel layers" hidden aria-label="Map layers">
   <div class="panel-head"><h2>Map layers</h2><button class="icon-btn" data-close="layers" type="button" aria-label="Close layers">&times;</button></div>
@@ -86,26 +180,27 @@
     <label class="row-field" for="mineGroup">Mineral <select id="mineGroup"><option value="">All minerals</option></select></label>
     <p class="fine" id="mineCount"></p>
   </div>
-  <p class="fine">Imagery © Esri, Vantor, Earthstar Geographics · Map © OpenStreetMap contributors, OpenFreeMap, OpenTopoMap · Elevation: AWS Terrain Tiles · Weather: Open-Meteo, RainViewer · Satellite: NASA GIBS · Mines: USGS · Search: Photon, Nominatim · Routes: OSRM, Valhalla (FOSSGIS)</p>
+  <p class="fine">Where the data comes from is listed under More, About.</p>
 </section>
 
 <section id="info" class="panel info" hidden aria-live="polite">
   <div class="grab" aria-hidden="true" data-grab="info"></div>
   <div class="panel-head">
     <div>
-      <h2 id="placeName">Loading place…</h2>
-      <p id="placeSub" class="sub"></p>
+      <h2 id="placeName" data-notr></h2>
+      <p id="placeSub" class="sub" data-notr></p>
     </div>
     <button class="icon-btn" data-close="info" type="button" aria-label="Close place details">&times;</button>
   </div>
   <div id="mineCard" class="mine-card" hidden></div>
   <div id="bldCard" class="mine-card bld-card" hidden></div>
-  <address id="addr" class="addr"></address>
+  <address id="addr" class="addr" data-notr></address>
   <div class="actions">
     <button type="button" id="goHere" class="chip primary">Directions to here</button>
     <button type="button" id="fromHere" class="chip">From here</button>
-    <button type="button" id="copyCoords" class="chip">Copy coordinates</button>
     <button type="button" id="flyTerrain" class="chip">View in 3D</button>
+    <button type="button" id="sharePlace" class="chip">Share</button>
+    <button type="button" id="copyCoords" class="chip">Copy coordinates</button>
   </div>
   <div class="now" id="now">
     <svg class="wx-big" id="nowIcon" aria-hidden="true"><use href="#i-cloud"/></svg>
@@ -125,7 +220,7 @@
 </section>
 
 <section id="fc" class="panel fc" hidden aria-label="Weather forecast">
-  <div class="panel-head"><div><h2>Forecast</h2><p class="sub" id="fcName"></p></div><button class="icon-btn" data-close="fc" type="button" aria-label="Close forecast">&times;</button></div>
+  <div class="panel-head"><div><h2>Forecast</h2><p class="sub" id="fcName" data-notr></p></div><button class="icon-btn" data-close="fc" type="button" aria-label="Close forecast">&times;</button></div>
   <div class="modes" role="group" aria-label="Forecast range">
     <button type="button" data-fct="hourly" aria-pressed="true">48 hours</button>
     <button type="button" data-fct="tomorrow" aria-pressed="false">Tomorrow</button>
@@ -163,7 +258,7 @@
   <div class="wps">
     <div class="wp"><span class="dot a" aria-hidden="true"></span><input id="from" type="text" placeholder="Start: a place or my location" aria-label="Start" autocomplete="off" enterkeyhint="next"><button id="fromMe" class="icon-btn" type="button" aria-label="Use my location"><svg viewBox="0 0 24 24"><use href="#i-me"/></svg></button></div>
     <div class="wp"><span class="dot b" aria-hidden="true"></span><input id="to" type="text" placeholder="Destination" aria-label="Destination" autocomplete="off" enterkeyhint="go"><button id="swap" class="icon-btn" type="button" aria-label="Swap start and destination"><svg viewBox="0 0 24 24"><path d="M8 4v15m0 0l-3-3m3 3l3-3M16 20V5m0 0l-3 3m3-3l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-    <ul id="wpResults" class="results" role="listbox" hidden></ul>
+    <ul id="wpResults" class="results" role="listbox" hidden data-notr></ul>
   </div>
   <p class="fine" id="routeHint">Type two places, or tap the map to set the start and then the destination.</p>
   <div id="routeOut" hidden>
@@ -172,7 +267,7 @@
     <ul id="rAlts" class="alts"></ul>
     <div class="actions"><button id="navStart" type="button" class="chip primary">Start live navigation</button><button id="routeClear" type="button" class="chip">Clear route</button></div>
     <h3>Steps</h3>
-    <ol id="steps" class="steps"></ol>
+    <ol id="steps" class="steps" data-notr></ol>
   </div>
 </section>
 
@@ -184,8 +279,8 @@
 </section>
 
 <div id="nav" class="nav" hidden>
-  <div class="nav-next"><b id="navDist">--</b><span id="navInstr">Starting…</span></div>
-  <div class="nav-foot"><span id="navLeft">--</span><button id="navStop" type="button" class="chip">Stop</button></div>
+  <div class="nav-next"><b id="navDist" data-notr>--</b><span id="navInstr" data-notr></span></div>
+  <div class="nav-foot"><span id="navLeft" data-notr>--</span><button id="navStop" type="button" class="chip">Stop</button></div>
 </div>
 
 <div class="bottom">
@@ -193,17 +288,19 @@
     <button id="wxPlay" type="button" class="icon-btn" aria-label="Play forecast">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path id="wxPlayIcon" d="M7 5l12 7-12 7z" fill="currentColor"/></svg>
     </button>
+    <span id="wxLbl" class="bar-lbl nowrap"></span>
     <input id="wxSlider" type="range" min="0" max="0" value="0" aria-label="Forecast time, next 10 days">
-    <span id="wxTime" class="nowrap">Now</span>
+    <span id="wxTime" class="nowrap" data-notr></span>
   </div>
   <div id="radarBar" class="radar-bar" hidden>
     <button id="radarPlay" type="button" class="icon-btn" aria-label="Play radar animation">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path id="radarPlayIcon" d="M7 5l12 7-12 7z" fill="currentColor"/></svg>
     </button>
+    <span class="bar-lbl nowrap">Radar</span>
     <input id="radarSlider" type="range" min="0" max="0" value="0" aria-label="Radar time">
-    <span id="radarTime" class="nowrap">--:--</span>
+    <span id="radarTime" class="nowrap" data-notr>--:--</span>
   </div>
-  <div class="status"><span id="clock" class="nowrap"></span><span id="statusMsg"></span></div>
+  <div class="status"><span id="clock" class="nowrap" data-notr></span><span id="statusMsg"></span></div>
 </div>
 
 <section id="mapKey" class="mapkey" aria-label="Map key" hidden>
@@ -233,7 +330,7 @@
 
 <div id="flightHud" class="flight-hud" hidden>
   <div class="fh-top">
-    <div class="fh-stats" aria-live="off"><b>Flight mode</b><span id="fhAlt">--</span><span><span id="fhSpd">--</span> · <span id="fhHdg">--</span></span></div>
+    <div class="fh-stats" aria-live="off"><b>Flight mode</b><span id="fhAlt" data-notr>--</span><span data-notr><span id="fhSpd">--</span> · <span id="fhHdg">--</span></span></div>
     <div class="fh-speed" role="group" aria-label="Flying speed"><button type="button" id="fhSlow" aria-label="Slower">−</button><span id="fhMul">1×</span><button type="button" id="fhFast" aria-label="Faster">+</button></div>
     <button type="button" id="fhExit" class="fh-exit">Land</button>
   </div>
@@ -244,8 +341,9 @@
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
+<noscript><p class="noscript">Dounya Explorer needs JavaScript to draw the map. · Dounya Explorer a besoin de JavaScript pour afficher la carte.</p></noscript>
 <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/maplibre-contour@0.2.0/dist/index.min.js"></script>
-<script src="/world/app.js?v=20261212"></script>
+<script src="/world/app.js?v=20261213"></script>
 </body>
 </html>

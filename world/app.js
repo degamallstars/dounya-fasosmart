@@ -86,7 +86,8 @@ const BASES = {
 };
 const state = {
   base: LS.get('base', 'satellite'),
-  on: Object.assign({ globe: true, buildings: true, labels: true, daynight: true, wind: true, readout: true }, LS.get('on', {})),
+  on: Object.assign({ globe: true, buildings: true, city: true, labels: true, daynight: true, wind: true, readout: true }, LS.get('on', {})),
+  cityMove: LS.get('cityMove', true), cityShadows: LS.get('cityShadows', !matchMedia('(max-width:640px)').matches),
   wxVar: LS.get('wxVar', 'temp'), soilVar: LS.get('soilVar', 'wrb'), ttKey: LS.get('tomtom', ''),
   satDate: yesterday(), spaceOp: LS.get('spaceOp', 85)
 };
@@ -177,6 +178,9 @@ function applyTerrain() {
 
 def('globe', 'viewToggles', 'Globe view', 'See the Earth as a sphere when zoomed out', () => map.setProjection({ type: 'globe' }), () => map.setProjection({ type: 'mercator' }));
 def('buildings', 'viewToggles', '3D buildings', 'Real building heights from OpenStreetMap, zoom in to a town', applyBase, applyBase);
+def('city', 'viewToggles', 'Living 3D city', 'Zoom in to street level: detailed buildings with roofs and windows, trees, moving cars, trains and boats, ports with cranes and ships. Tap a building for its height.',
+  () => city.on(), () => city.off(),
+  `<div class="sub-field sub-checks"><label><input type="checkbox" id="cityMove"> Moving traffic, trains and ships</label><label><input type="checkbox" id="cityShadow"> Sun shadows (slower on older devices)</label></div>`);
 def('labels', 'viewToggles', 'Roads & place names', 'Shown over the satellite view', applyBase, applyBase);
 def('readout', 'viewToggles', 'Live readout', 'Temperature, wind and height under your cursor (on a phone, at the centre crosshair)', () => readout.on(), () => readout.off());
 def('terrain', 'terrainToggles', '3D terrain', 'Mountains and valleys at true scale up close, gently raised from afar',
@@ -871,7 +875,9 @@ function setupLayers() {
   setInterval(refreshLive, 10 * 60000);
   map.on('zoomend', () => { if (state.on.terrain) applyTerrain(); });
   map.on('moveend', groundCheck);
-  bindMap(); camera.bind(); mapKey.bind(); mapKey.render();
+  bindMap(); camera.bind(); mapKey.bind(); mapKey.render(); flight.bind();
+  map.on('zoomend', () => { if (state.on.city && !city.api && map.getZoom() >= 12.5) city.load(); });
+  if (state.on.city && map.getZoom() >= 12.5) city.load();
   $$('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach(e => { e.classList.toggle('maplibregl-compact-show', false); e.open = false; });
   $('#boot').classList.add('gone'); setTimeout(() => $('#boot').remove(), 800);
   setStatus('Tap anywhere for address, weather and more');
@@ -881,7 +887,7 @@ function setupLayers() {
 // The camera then sits inside the mountain and the map draws nothing. A jump to the same spot makes it measure again.
 let groundFixedAt = '';
 function groundCheck() {
-  const t = map.terrain; if (!t || map.isMoving() || map.getZoom() < 8) return;
+  const t = map.terrain; if (!t || flight.on || map.isMoving() || map.getZoom() < 8) return;
   const c = map.getCenter(), key = `${c.lng.toFixed(5)},${c.lat.toFixed(5)},${map.getZoom().toFixed(2)}`;
   if (key === groundFixedAt) return;
   let g; try { g = t.getElevationForLngLatZoom(c, map.transform.tileZoom); } catch (e) { return; }
@@ -931,6 +937,7 @@ function closePanel(id, auto) {
   const el = document.getElementById(id); if (el.hidden) return; el.hidden = true;
   if (id === 'measure') measure.stop();
   if (id === 'info' && pin && !auto) { pin.remove(); pin = null; }
+  if (id === 'info' && city.api) city.api.clearSel();
   if (id === 'time' && !auto) timeTravel.close();
   toolState();
 }
@@ -1050,11 +1057,13 @@ async function openPlace(ll, opt = {}) {
   dropPin([lng, lat]); openPanel('info'); $('#info').scrollTop = 0;
   $('#placeName').textContent = opt.title || 'Dropped pin';
   $('#placeSub').textContent = [opt.kind, `${dms(lat, 'N', 'S')} ${dms(lng, 'E', 'W')}`].filter(Boolean).join(' · ');
-  $('#mineCard').hidden = true; $('#mineCard').innerHTML = '';
+  $('#mineCard').hidden = true; $('#mineCard').innerHTML = ''; $('#bldCard').hidden = true; $('#bldCard').innerHTML = '';
+  if (!opt.building && city.api) city.api.clearSel();
   $('#soilBox').innerHTML = ''; $('#farm').innerHTML = '';
   renderAddress(opt.address || null);
   if (opt.mine) mineCard(opt.mine, [lng, lat]);
   if (opt.volcano) volcCard(opt.volcano);
+  if (opt.building) buildingCard(opt.building);
   if (!opt.address) nominatimReverse(lng, lat).then(r => {
     if (seq !== placeSeq || !r || r.error) return;
     if (!opt.title) { const a = r.address || {}; $('#placeName').textContent = r.name || [a.house_number, a.road].filter(Boolean).join(' ') || a.road || a.village || a.town || a.city || (r.display_name || '').split(',')[0] || 'Dropped pin'; place.title = $('#placeName').textContent; }
@@ -1438,7 +1447,8 @@ const measure = {
 const CAM_SVG = {
   rotL: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 4.5V9H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   rotR: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.5 4.5V9H15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
-  pad: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
+  pad: '<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+  fly: '<path d="M21 15.5v-1.7l-7.5-4.6V4.5a1.5 1.5 0 0 0-3 0v4.7L3 13.8v1.7l7.5-2.3v4.6l-2 1.5v1.4l3.5-1 3.5 1v-1.4l-2-1.5v-4.6z" fill="currentColor"/>'
 };
 const camera = {
   holdRaf: 0, orbiting: false, orbLeft: 0, orbTk: -1, btn3d: null, padBtn: null,
@@ -1449,7 +1459,8 @@ const camera = {
       g.innerHTML = `<button type="button" class="cam3d" id="cam3d" title="Switch to 3D view" aria-label="Switch to 3D view">3D</button>
         <button type="button" data-cam="rotL" title="Rotate left (hold to keep turning)" aria-label="Rotate left"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.rotL}</svg></button>
         <button type="button" data-cam="rotR" title="Rotate right (hold to keep turning)" aria-label="Rotate right"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.rotR}</svg></button>
-        <button type="button" id="camPadBtn" title="Move, tilt, zoom and orbit" aria-label="More camera controls" aria-expanded="false" aria-controls="camPad"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.pad}</svg></button>`;
+        <button type="button" id="camPadBtn" title="Move, tilt, zoom and orbit" aria-label="More camera controls" aria-expanded="false" aria-controls="camPad"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.pad}</svg></button>
+        <button type="button" id="camFly" title="Flight mode: fly freely over the area" aria-label="Flight mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true">${CAM_SVG.fly}</svg></button>`;
       camera.el = g; return g;
     },
     onRemove() { if (camera.el) camera.el.remove(); }
@@ -1555,6 +1566,154 @@ const camera = {
   }
 };
 
+/* ---------- living 3D city (loaded only when zoomed in close) ---------- */
+const city = {
+  api: null, loading: null, bMin: null,
+  load() {
+    if (city.api || city.loading) return city.loading;
+    setStatus('Loading the 3D city…');
+    city.loading = import('/world/city3d.js?v=20261212').then(m => {
+      city.api = m.createCity(map, {
+        mobile: isMobile(), workerUrl: '/world/city3d-worker.js?v=20261212', demUrl: TERR, LngLat: maplibregl.LngLat, beforeId: FIRST_SYMBOL,
+        tileUrl: () => { const s = map.getSource('openmaptiles'); return s && s.tiles && s.tiles[0]; },
+        onStatus: t => { if (t) setStatus(t); else if (/3D city/.test($('#statusMsg').textContent)) setStatus(''); },
+        onActive: on => { city.syncLayers(on); mapKey.render(); }
+      });
+      window.worldCity = city.api; city.api.setAnimate(state.cityMove); city.api.setShadows(state.cityShadows);
+      if (state.on.city) city.api.enable();
+      if (/Loading the 3D city/.test($('#statusMsg').textContent)) setStatus('');
+      return city.api;
+    }).catch(e => {
+      console.warn('3D city', e); city.loading = null; setStatus('');
+      toast('The detailed 3D city could not load. Simple 3D buildings are shown instead.');
+    });
+    return city.loading;
+  },
+  on() { if (city.api) city.api.enable(); else if (map.getZoom() >= 12.5) city.load(); },
+  off() { if (city.api) city.api.disable(); city.syncLayers(false); },
+  // the plain block buildings step aside where the detailed city is drawn
+  syncLayers(active) {
+    const l = map.getLayer('building-3d'); if (!l) return;
+    if (city.bMin == null) city.bMin = l.minzoom || 0;
+    map.setLayerZoomRange('building-3d', city.bMin, active ? 14 : 24);
+  }
+};
+function buildingCard(b) {
+  const box = $('#bldCard'); box.hidden = false; box.style.setProperty('--mc', '#ffd23f');
+  const floors = Math.max(1, Math.round((b.height - b.minHeight) / 3.2)), dist = me ? hav([me.lng, me.lat], [b.lng, b.lat]) : null;
+  const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  $('#placeName').textContent = 'Building';
+  box.innerHTML = `<h4>About ${U.h(b.height)} tall</h4><div class="tags"><span>${b.estimated ? 'Height estimated' : 'Height from OpenStreetMap'}</span><span>${b.pitched ? 'Pitched roof' : 'Flat roof'}</span></div><dl>
+    ${row('Floors', `about ${floors}`)}${b.minHeight > 0 ? row('Starts at', `${U.h(b.minHeight)} above the ground`) : ''}
+    ${row('Footprint', metric ? `${Math.round(b.area).toLocaleString()} m²` : `${Math.round(b.area * 10.764).toLocaleString()} sq ft`)}
+    ${row('Ground level', `${U.h(b.ground)} above sea level`)}${dist != null ? row('From you', U.d(dist)) : ''}</dl>
+    ${b.estimated ? '<p class="fine">No height is recorded for this building in OpenStreetMap, so it is estimated from its size. Anyone can add it at openstreetmap.org.</p>' : ''}`;
+}
+
+/* ---------- flight mode: fly freely over the land and the 3D city ---------- */
+// camera height above sea level in metres (getCameraAltitude can be NaN in some MapLibre builds)
+function camAlt() {
+  const tr = map.transform; let a = tr.getCameraAltitude ? tr.getCameraAltitude() : NaN;
+  if (!Number.isFinite(a)) a = Math.cos(tr.pitch * RAD) * tr.cameraToCenterDistance * 40075016.686 * Math.cos(tr.center.lat * RAD) / tr.worldSize + (tr.elevation || 0);
+  return a;
+}
+const flight = {
+  on: false, raf: 0, keys: new Set(), pos: null, bearing: 0, pitch: 80, mul: 1, joy: { mx: 0, my: 0, lx: 0, ly: 0 }, climb: 0, last: 0, hudAt: 0, saved: null, drag: null,
+  bind() {
+    $('#camFly').addEventListener('click', () => flight.on ? flight.stop() : flight.start());
+    $('#fhExit').addEventListener('click', () => flight.stop());
+    const hold = (id, v) => { const b = $(id); const up = () => { flight.climb = 0; }; b.addEventListener('pointerdown', e => { e.preventDefault(); flight.climb = v; b.setPointerCapture(e.pointerId); }); ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, up)); };
+    hold('#fhUp', 1); hold('#fhDown', -1);
+    $('#fhSlow').addEventListener('click', () => flight.setMul(flight.mul / 2)); $('#fhFast').addEventListener('click', () => flight.setMul(flight.mul * 2));
+    flight.stick('#joyMove', (x, y) => { flight.joy.mx = x; flight.joy.my = y; });
+    flight.stick('#joyLook', (x, y) => { flight.joy.lx = x; flight.joy.ly = y; });
+    addEventListener('keydown', e => {
+      if (!flight.on || e.target.closest('input,select,textarea')) return;
+      if (e.key === 'Escape') { flight.stop(); return; }
+      flight.keys.add(e.code); if (/^(Arrow|Space|Page)/.test(e.code)) e.preventDefault();
+    });
+    addEventListener('keyup', e => flight.keys.delete(e.code));
+    addEventListener('blur', () => flight.keys.clear());
+    const c = map.getCanvasContainer();
+    c.addEventListener('pointerdown', e => { if (!flight.on || e.button > 0) return; flight.drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+    addEventListener('pointermove', e => { const d = flight.drag; if (!flight.on || !d || d.id !== e.pointerId) return; flight.bearing += (e.clientX - d.x) * 0.18; flight.pitch = Math.max(20, Math.min(100, flight.pitch - (e.clientY - d.y) * 0.14)); d.x = e.clientX; d.y = e.clientY; });
+    addEventListener('pointerup', () => { flight.drag = null; });
+    c.addEventListener('wheel', e => { if (!flight.on) return; e.preventDefault(); flight.setMul(flight.mul * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
+  },
+  stick(sel, cb) {
+    const el = $(sel), knob = el.querySelector('i'); let id = null;
+    const set = e => { const r = el.getBoundingClientRect(), R = r.width / 2; let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } knob.style.transform = `translate(${x * R * 0.6}px,${y * R * 0.6}px)`; cb(x, -y); };
+    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); set(e); e.preventDefault(); });
+    el.addEventListener('pointermove', e => { if (e.pointerId === id) set(e); });
+    const end = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; cb(0, 0); };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => el.addEventListener(ev, end));
+  },
+  setMul(v) { flight.mul = Math.max(0.125, Math.min(8, v)); $('#fhMul').textContent = (flight.mul < 1 ? flight.mul.toFixed(flight.mul < 0.25 ? 3 : 2).replace(/0+$/, '') : Math.round(flight.mul)) + '×'; },
+  ground(lng, lat) { const t = map.terrain; if (!t) return 0; try { return t.getElevationForLngLatZoom(new maplibregl.LngLat(lng, lat), Math.min(14, Math.max(0, Math.floor(map.getZoom())))) || 0; } catch (e) { return 0; } },
+  start() {
+    if (flight.on) return;
+    cine.token++; camera.orbit(false); camera.release(); map.stop();
+    const hadTerrain = !!map.terrain;
+    if (!state.on.terrain) setToggle('terrain', true);
+    const tr = map.transform, cl = tr.getCameraLngLat();
+    flight.pos = { lng: cl.lng, lat: cl.lat, alt: camAlt() };
+    // fly at a height above the ground, smoothed over hills and valleys (the terrain may still be loading)
+    const g0 = hadTerrain ? flight.ground(cl.lng, cl.lat) : 0;
+    flight.agl = Math.max(12, flight.pos.alt - (hadTerrain ? g0 : (tr.elevation || 0))); flight.gS = g0;
+    flight.agl = Math.min(flight.agl, 6000);
+    flight.bearing = map.getBearing(); flight.pitch = Math.max(70, Math.min(88, map.getPitch() || 75));
+    const h = map; flight.saved = { maxPitch: h.getMaxPitch(), handlers: ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'touchPitch', 'keyboard', 'doubleClickZoom', 'boxZoom'].filter(k => h[k] && h[k].isEnabled()) };
+    flight.saved.handlers.forEach(k => h[k].disable());
+    map.setMaxPitch(100); if (map.setCenterClampedToGround) map.setCenterClampedToGround(false);
+    flight.on = true; flight.keys.clear(); flight.last = 0; flight.setMul(1);
+    if (city.api) city.api.setFlight(true);
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // Space must climb, not press a button
+    document.body.classList.add('flying'); $('#flightHud').hidden = false; $('#camFly').setAttribute('aria-pressed', 'true');
+    $('#fhHelp').textContent = readout.touch ? 'Left stick: fly and turn. Right stick: look around. Arrows on the right: climb and descend.'
+      : 'W or ↑ forward, S or ↓ back, A D or ← → turn, Q E slide sideways, R and F (or Space and C) climb and descend, Shift for speed. Drag to look around, scroll to change speed. Esc to land.';
+    $('#fhHelp').classList.remove('gone'); clearTimeout(flight.helpT); flight.helpT = setTimeout(() => $('#fhHelp').classList.add('gone'), 9000);
+    if (isMobile()) { PANELS.forEach(p => closePanel(p, true)); camera.pad(false); mapKey.setOpen(false); }
+    flight.raf = requestAnimationFrame(flight.frame);
+  },
+  stop() {
+    if (!flight.on) return;
+    flight.on = false; cancelAnimationFrame(flight.raf); flight.keys.clear(); flight.drag = null; flight.climb = 0; Object.assign(flight.joy, { mx: 0, my: 0, lx: 0, ly: 0 });
+    if (city.api) city.api.setFlight(false);
+    document.body.classList.remove('flying'); $('#flightHud').hidden = true; $('#camFly').setAttribute('aria-pressed', 'false');
+    const s = flight.saved; s.handlers.forEach(k => map[k].enable()); if (map.setCenterClampedToGround) map.setCenterClampedToGround(true);
+    // back to a normal tilted view of what is ahead, then restore the usual tilt limit
+    const tr = map.transform, cl = tr.getCameraLngLat(), alt = camAlt(), p = Math.min(70, flight.pitch);
+    try { map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation(cl, alt, flight.bearing, p, 0)); } catch (e) { map.jumpTo({ pitch: p }); }
+    map.setMaxPitch(s.maxPitch); groundFixedAt = ''; groundCheck();
+  },
+  frame(t) {
+    if (!flight.on) return;
+    const dt = flight.last ? Math.min(0.1, (t - flight.last) / 1000) : 0; flight.last = t;
+    const K = flight.keys, has = (...c) => c.some(x => K.has(x)), j = flight.joy, P = flight.pos;
+    const fwd = (has('KeyW', 'ArrowUp') ? 1 : 0) - (has('KeyS', 'ArrowDown') ? 1 : 0) + j.my;
+    const turn = (has('KeyD', 'ArrowRight') ? 1 : 0) - (has('KeyA', 'ArrowLeft') ? 1 : 0) + j.mx;
+    const side = (has('KeyE') ? 1 : 0) - (has('KeyQ') ? 1 : 0);
+    const up = (has('KeyR', 'Space', 'PageUp') ? 1 : 0) - (has('KeyF', 'KeyC', 'PageDown') ? 1 : 0) + flight.climb;
+    flight.bearing += (turn * 55 + j.lx * 70) * dt; flight.pitch = Math.max(20, Math.min(100, flight.pitch + j.ly * 45 * dt));
+    const agl = flight.agl;
+    const v = Math.max(18, Math.min(1200, agl * 0.55)) * flight.mul * (has('ShiftLeft', 'ShiftRight') ? 3 : 1);
+    const b = flight.bearing * RAD, n = (Math.cos(b) * fwd - Math.sin(b) * side) * v * dt, e2 = (Math.sin(b) * fwd + Math.cos(b) * side) * v * dt;
+    P.lat = Math.max(-84, Math.min(84, P.lat + n / 111320)); P.lng = wrapLon(P.lng + e2 / (111320 * Math.cos(P.lat * RAD)));
+    const g2 = flight.ground(P.lng, P.lat);
+    flight.agl = Math.max(12, Math.min(40000, flight.agl + up * Math.max(12, v * 0.6) * dt));
+    flight.gS += (g2 - flight.gS) * (1 - Math.exp(-dt / 1.2));
+    P.alt = Math.max(g2 + 12, flight.gS + flight.agl);
+    try { map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation(new maplibregl.LngLat(P.lng, P.lat), P.alt, flight.bearing, flight.pitch, 0)); } catch (err) { console.warn(err); }
+    if (t - flight.hudAt > 150) {
+      flight.hudAt = t; const moving = Math.abs(fwd) + Math.abs(side) > 0.05;
+      $('#fhAlt').textContent = `${U.h(P.alt - g2)} above ground · ${U.h(P.alt)} above sea`;
+      $('#fhSpd').textContent = moving ? U.w(v * 3.6 * Math.min(1, Math.abs(fwd) + Math.abs(side))) : 'Hovering';
+      $('#fhHdg').textContent = `${Math.round(((flight.bearing % 360) + 360) % 360)}° ${compass(flight.bearing)}`;
+    }
+    flight.raf = requestAnimationFrame(flight.frame);
+  }
+};
+
 /* ---------- map key: what the colours mean, for every layer that is on ---------- */
 const kBar = (cols, labels) => `<div class="kbar" style="background:linear-gradient(90deg,${cols.join(',')})"></div><div class="klab">${labels.map(l => `<span>${esc(l)}</span>`).join('')}</div>`;
 const kChips = (items, cls = '') => `<ul class="kchips ${cls}">${items.map(([c, l, st]) => `<li><i style="background:${c};${st || ''}"></i>${esc(l)}</li>`).join('')}</ul>`;
@@ -1612,13 +1771,15 @@ const KEYS = {
     if (v === 'soc') return { t: 'Organic carbon in topsoil', h: kBar(['#fbf9f9', '#dbceca', '#b69d95', '#926b60', '#724032'], ['None', '30 g/kg', '450 g/kg']), n: 'The scale is uneven: most farmland is in the lighter half.' };
     return { t: 'Soil pH', h: kBar(['#f0f63d', '#e0e41b', '#a5db36', '#54b93a', '#36ad31', '#2c9840', '#34b07a', '#1bc1c7', '#0fccd9'], ['3.5 acid', '7 neutral', '9 alkaline']) };
   },
+  city: () => ({ t: 'Living 3D city', h: kChips([['#e3d6b8', 'Buildings: real shapes and heights from OpenStreetMap, estimated where none is recorded'], ['#4f7a3a', 'Trees: woods, parks and streets on the map'], ['#2456a6', 'Cars, buses, trucks, trains, trams and boats: simulated, not live positions'], ['#2b6cb0', 'Cranes, containers and ships: drawn where the map shows a quay beside industry']], 'wide'),
+    n: 'Light, shadows and lit windows follow the real sun right now. Tap a building for its height, or press the plane button to fly.' }),
   m3d: () => ({ t: 'Mine features (OpenStreetMap)', h: kChips(Object.entries(M3D).filter(([k]) => m3dInfo.kinds.includes(k)).map(([, [l, c]]) => [c, l])) + '<button type="button" class="chip kclear" data-kclear>Hide mine features</button>' })
 };
 const mapKey = {
   open: LS.get('keyOpen', !isMobile()), html: '',
   render() {
     const box = $('#mapKey'); if (!box || !map) return;
-    const items = DEFS.filter(d => state.on[d.id] && KEYS[d.id]).map(d => KEYS[d.id]());
+    const items = DEFS.filter(d => state.on[d.id] && KEYS[d.id] && (d.id !== 'city' || (city.api && city.api.active))).map(d => KEYS[d.id]());
     if (m3dInfo.kinds.length) items.push(KEYS.m3d());
     box.hidden = !items.length; if (!items.length) { mapKey.html = ''; return; }
     const html = items.map(k => `<div class="ke"><b>${esc(k.t)}</b>${k.h}${k.n ? kNote(k.n) : ''}</div>`).join('');
@@ -1642,6 +1803,7 @@ const mapKey = {
 function bindMap() {
   map.on('movestart', e => { if (e.originalEvent) cine.token++; });
   map.on('click', e => {
+    if (flight.on) return;
     if (measure.on) { measure.add(e.lngLat); return; }
     const layers = ['mines-cl', 'mines-pt', 'volc', 'route-alt'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
     const hit = layers.length ? map.queryRenderedFeatures(e.point, { layers }) : [];
@@ -1651,6 +1813,8 @@ function bindMap() {
     if (f && f.layer.id === 'mines-pt') { openPlace({ lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }, { mine: f.properties, title: f.properties.n }); return; }
     if (f && f.layer.id === 'volc') { openPlace({ lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }, { volcano: f.properties, title: f.properties.n }); return; }
     if (!$('#route').hidden && !nav.on && (!rt.from || !rt.to)) { setWp(rt.from ? 'to' : 'from', { lng: e.lngLat.lng, lat: e.lngLat.lat, label: fmtLL(e.lngLat.lng, e.lngLat.lat) }); return; }
+    const b = city.api && city.api.active ? city.api.pick(e.point) : null;
+    if (b) { openPlace({ lng: b.lng, lat: b.lat }, { building: b }); return; }
     openPlace(e.lngLat);
   });
   ['mines-cl', 'mines-pt', 'volc', 'route-alt'].forEach(id => { map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; }); map.on('mouseleave', id, () => { map.getCanvas().style.cursor = measure.on ? 'crosshair' : ''; }); });
@@ -1699,6 +1863,9 @@ function bindUI() {
     wxData.emit(); if (rt.routes.length) drawRoutes(); measure.draw(); mapKey.render();
     if (map.getSource('contours')) { map.getSource('contours').setTiles([contourUrl()]); map.setLayoutProperty('contour-labels', 'text-field', ['concat', ['number-format', ['get', 'ele'], {}], metric ? ' m' : ' ft']); }
   });
+  $('#cityMove').checked = state.cityMove; $('#cityShadow').checked = state.cityShadows;
+  $('#cityMove').addEventListener('change', e => { state.cityMove = e.target.checked; LS.set('cityMove', state.cityMove); if (city.api) city.api.setAnimate(state.cityMove); });
+  $('#cityShadow').addEventListener('change', e => { state.cityShadows = e.target.checked; LS.set('cityShadows', state.cityShadows); if (city.api) city.api.setShadows(state.cityShadows); });
   $('#radarPlay').addEventListener('click', radar.toggle);
   $('#radarSlider').addEventListener('input', e => radar.show(+e.target.value));
   $('#wxVar').addEventListener('change', e => { state.wxVar = e.target.value; LS.set('wxVar', state.wxVar); wxData.emit(); });
@@ -1715,7 +1882,7 @@ function bindUI() {
     if (rt.routes.length) computeRoute(true);
   });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || flight.on) return;
     const open = PANELS.filter(p => !document.getElementById(p).hidden);
     if (open.length) closePanel(open[open.length - 1]); else if (!$('#camPad').hidden) camera.pad(false);
   });

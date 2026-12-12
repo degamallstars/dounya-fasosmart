@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-<link rel="stylesheet" href="/world/app.css">
+<link rel="stylesheet" href="/world/app.css?v=20261212">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -99,6 +99,7 @@
     <button class="icon-btn" data-close="info" type="button" aria-label="Close place details">&times;</button>
   </div>
   <div id="mineCard" class="mine-card" hidden></div>
+  <div id="bldCard" class="mine-card bld-card" hidden></div>
   <address id="addr" class="addr"></address>
   <div class="actions">
     <button type="button" id="goHere" class="chip primary">Directions to here</button>
@@ -230,10 +231,21 @@
   <p class="campad-hint" id="camHint"></p>
 </div>
 
+<div id="flightHud" class="flight-hud" hidden>
+  <div class="fh-top">
+    <div class="fh-stats" aria-live="off"><b>Flight mode</b><span id="fhAlt">--</span><span><span id="fhSpd">--</span> · <span id="fhHdg">--</span></span></div>
+    <div class="fh-speed" role="group" aria-label="Flying speed"><button type="button" id="fhSlow" aria-label="Slower">−</button><span id="fhMul">1×</span><button type="button" id="fhFast" aria-label="Faster">+</button></div>
+    <button type="button" id="fhExit" class="fh-exit">Land</button>
+  </div>
+  <p id="fhHelp" class="fh-help"></p>
+  <div id="joyMove" class="joy joy-l" aria-hidden="true"><i></i></div>
+  <div id="joyLook" class="joy joy-r" aria-hidden="true"><i></i></div>
+  <div class="fh-climb"><button type="button" id="fhUp" aria-label="Climb">▲</button><button type="button" id="fhDown" aria-label="Descend">▼</button></div>
+</div>
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/maplibre-contour@0.2.0/dist/index.min.js"></script>
-<script src="/world/app.js"></script>
+<script src="/world/app.js?v=20261212"></script>
 </body>
 </html>

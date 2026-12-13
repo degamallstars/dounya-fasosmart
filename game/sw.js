@@ -1,5 +1,5 @@
 // Kono offline cache. Scope: /game/
-const CACHE = 'kono-v2';
+const CACHE = 'kono-v3';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './three.min.js'];
 
 self.addEventListener('install', e => {

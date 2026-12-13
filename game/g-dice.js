@@ -81,36 +81,60 @@ function bot(gs,P,s){
 
 /* ---------- view ---------- */
 const PIPS={1:[[50,50]],2:[[28,28],[72,72]],3:[[28,28],[50,50],[72,72]],4:[[28,28],[72,28],[28,72],[72,72]],5:[[28,28],[72,28],[50,50],[28,72],[72,72]],6:[[28,24],[72,24],[28,50],[72,50],[28,76],[72,76]]};
-const dieSVG=v=>`<svg viewBox="0 0 100 100"><rect x="5" y="5" width="90" height="90" rx="20" fill="#fff8ec"/>${PIPS[v].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="9.5" fill="#3a1e10"/>`).join('')}</svg>`;
-let hold=[0,0,0,0,0],holdK=-1,lastK=-1;
+const dieSVG=(v,blank)=>`<svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="fdg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#efe2cc"/></linearGradient></defs><rect x="5" y="8" width="90" height="90" rx="22" fill="#00000030"/><rect x="5" y="4" width="90" height="88" rx="22" fill="${blank?'#ffffff40':'url(#fdg)'}" stroke="#d8c6a8" stroke-width="2"/>${blank?'':PIPS[v].map(([x,y])=>`<circle cx="${x}" cy="${y-2}" r="9.5" fill="#2a1a10"/><circle cx="${x-2.5}" cy="${y-4.5}" r="3" fill="#ffffff40"/>`).join('')}</svg>`;
+const AVC=['#d9452b','#2f6fd6','#2f9e5b','#c4561f','#8e44ad','#d0466a'];
+const ICON={6:'3x',7:'4x',8:'FH',9:'SS',10:'LS',11:'5x',12:'?'};
+const SHORT=['Ones','Twos','Threes','Fours','Fives','Sixes','3 of a kind','4 of a kind','Full house','Small straight','Large straight','Five of a kind','Chance'];
+function combo(d){const c=counts(d),mx=Math.max(...c),r=run(d);
+ return mx===5?'Five of a kind!':r>=5?'Large straight!':c.includes(3)&&c.includes(2)?'Full house!':r>=4?'Small straight':mx===4?'Four of a kind':''}
+let hold=[0,0,0,0,0],holdK=-1,lastK=-1,viewS=-1,viewK=-1,full=false;
 function render(el,gs,x){
  const my=x.my,N=x.names,myTurn=my===gs.cur&&gs.phase==='play',ck=gs.cur*100+gs.round;
  if(holdK!==ck||!gs.rolls){hold=[0,0,0,0,0];holdK=ck}
+ if(viewK!==ck){viewK=ck;viewS=gs.cur}
+ const V=gs.phase==='play'?viewS:(viewS>=0?viewS:0),isCur=V===gs.cur&&gs.phase==='play';
  const lockAll=gs.rolls>=3&&!(gs.lk&&gs.lk[gs.cur]);
  const rolled=gs.k!==lastK;lastK=gs.k;
- const sc=gs.sc[gs.cur],ok=gs.rolls?allowed(gs.dice,sc):[];
- const dice=gs.dice.map((v,i)=>`<button class="fd${hold[i]&&myTurn?' held':''}${rolled&&gs.rolls&&!gs.held[i]?' roll':''}" data-h="${i}"${!myTurn||!gs.rolls||lockAll?' disabled':''} aria-pressed="${!!hold[i]}" aria-label="Die showing ${v}${hold[i]?', held':''}">${gs.rolls?dieSVG(v):dieSVG(v).replace('#fff8ec','#ffffff40')}</button>`).join('');
+ const sc=gs.sc[V],ok=isCur&&gs.rolls?allowed(gs.dice,sc):[];
+ /* players and their running totals */
+ const pl=N.map((n,s)=>`<button class="fd-pl${s===gs.cur&&gs.phase==='play'?' on':''}${s===V?' view':''}" data-v="${s}" aria-label="Show ${x.esc(n)}'s card"><span class="av" style="background:${AVC[s%AVC.length]}">${x.bots&&x.bots[s]?'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>':x.esc(n.trim().charAt(0).toUpperCase())}</span><span class="nm"><b>${s===my&&!x.local?'You':x.esc(n)}</b><small>${total(gs.sc[s],gs.yb[s])} pts</small></span></button>`).join('');
+ const dice=gs.dice.map((v,i)=>`<button class="fd${hold[i]&&myTurn?' held':''}${rolled&&gs.rolls&&!gs.held[i]?' roll':''}" style="--d:${i*60}ms" data-h="${i}"${!myTurn||!gs.rolls||lockAll?' disabled':''} aria-pressed="${!!hold[i]}" aria-label="Die showing ${v}${hold[i]?', kept':''}">${dieSVG(v,!gs.rolls)}</button>`).join('');
+ const cb=rolled&&gs.rolls?combo(gs.dice):'';
+ const left=3-gs.rolls,lucky=gs.lk&&gs.lk[gs.cur];
+ const pips=[0,1,2].map(i=>`<i class="${i<left?'on':''}"></i>`).join('');
+ const canRoll=myTurn&&(gs.rolls<3||(lucky&&gs.lk[my]));
+ const rollB=`<button class="fd-roll${canRoll?'':' off'}${gs.rolls>=3&&lucky?' lucky':''}" data-a="roll"${canRoll?'':' disabled'}><b>${gs.rolls>=3&&lucky?'Lucky':'Roll'}</b><span class="pp">${pips}</span></button>`;
+ /* the score card as tiles: tap a glowing tile to score it */
+ const best=ok.length?Math.max(...ok.map(k=>value(gs.dice,k,sc))):0;
+ const tile=k=>{const v=sc[k],can=ok.includes(k),p=can?value(gs.dice,k,sc):0;
+  const ic=k<6?`<span class="ic">${dieSVG(k+1)}</span>`:`<span class="ic t">${ICON[k]}</span>`;
+  if(v!=null)return`<div class="tl done">${ic}<span class="lb">${SHORT[k]}</span><b>${v}</b></div>`;
+  if(can&&myTurn)return`<button class="tl opt${p===best&&p>0?' best':''}${p?'':' zero'}" data-k="${k}">${ic}<span class="lb">${SHORT[k]}</span><b>${p}</b></button>`;
+  if(can)return`<div class="tl ghost">${ic}<span class="lb">${SHORT[k]}</span><b>${p}</b></div>`;
+  return`<div class="tl">${ic}<span class="lb">${SHORT[k]}</span><b class="e">${CATS[k][1].replace('Total of all dice','sum').replace(/^Total of (\d)s$/,'$1s')}</b></div>`};
+ const up=upper(sc),pct=Math.min(100,up/63*100);
+ const card=`<div class="fd-card"><div class="fd-ch"><b>${V===my&&!x.local?'Your card':x.esc(N[V])+'\'s card'}</b><span>Round ${gs.round} of 13</span></div>
+  <div class="fd-grid">${[0,1,2,3,4,5].map(tile).join('')}</div>
+  <div class="fd-bonus"><span>Upper bonus</span><div class="bar"><i style="width:${pct}%"></i></div><b>${up>=63?'+35':up+'/63'}</b></div>
+  <div class="fd-grid">${[6,7,8,9,10,11,12].map(tile).join('')}</div>
+  <div class="fd-tot">${gs.yb[V]?`<span>Five of a kind bonus +${gs.yb[V]*100}</span>`:''}<span class="sp"></span><span>Total</span><b>${total(sc,gs.yb[V])}</b></div></div>`;
  const head=N.map((n,s)=>`<th class="${s===gs.cur&&gs.phase==='play'?'on':''}${s===my?' me':''}">${x.esc(n)}</th>`).join('');
- const row=(k)=>`<tr><td><b>${CATS[k][0]}</b><small>${CATS[k][1]}</small></td>${N.map((n,s)=>{const v=gs.sc[s][k];
-  if(v!=null)return`<td class="v">${v}</td>`;
-  if(s===gs.cur&&gs.rolls&&ok.includes(k)){const p=value(gs.dice,k,gs.sc[s]);return myTurn?`<td><button class="pick" data-k="${k}">${p}</button></td>`:`<td class="ghost">${p}</td>`}
-  return'<td></td>'}).join('')}</tr>`;
- const sumRow=(label,f,cls='')=>`<tr class="sum ${cls}"><td>${label}</td>${N.map((n,s)=>`<td>${f(s)}</td>`).join('')}</tr>`;
- const table=`<table class="fd-sheet"><thead><tr><th>Box</th>${head}</tr></thead><tbody>${[0,1,2,3,4,5].map(row).join('')}
-  ${sumRow('Upper total (63 or more earns +35)',s=>upper(gs.sc[s])+(upper(gs.sc[s])>=63?' +35':''))}${[6,7,8,9,10,11,12].map(row).join('')}
-  ${sumRow('Five of a kind bonus',s=>gs.yb[s]?'+'+gs.yb[s]*100:'')}${sumRow('Total',s=>total(gs.sc[s],gs.yb[s]),'tot')}</tbody></table>`;
- let ctl='';
- if(gs.phase==='play'){
-  if(myTurn)ctl=gs.rolls<3?`<button class="btn acc big" data-a="roll">${gs.rolls?'Roll again ('+(3-gs.rolls)+' left)':'Roll the dice'}</button>`:gs.lk&&gs.lk[my]?`<button class="btn big lucky" data-a="roll">Use your Lucky roll</button>`:'';
-  ctl+=`<p class="hint">${gs.lk&&gs.lk[gs.cur]?'<span class="lk">Lucky roll ready</span> ':''}${myTurn?(gs.rolls?(gs.rolls<3?'Tap dice to keep them, roll again, or pick a box in the sheet.':'Pick a box in the sheet.'):'Your turn: roll!'):x.esc(N[gs.cur])+' is rolling… (round '+gs.round+' of 13)'}</p>`;
- }
+ const row=k=>`<tr><td>${SHORT[k]}</td>${N.map((n,s)=>`<td>${gs.sc[s][k]??''}</td>`).join('')}</tr>`;
+ const table=full?`<div class="scroll"><table class="fd-sheet"><thead><tr><th>Box</th>${head}</tr></thead><tbody>${[0,1,2,3,4,5].map(row).join('')}<tr class="sum"><td>Upper bonus</td>${N.map((n,s)=>`<td>${upper(gs.sc[s])>=63?'+35':''}</td>`).join('')}</tr>${[6,7,8,9,10,11,12].map(row).join('')}<tr class="sum tot"><td>Total</td>${N.map((n,s)=>`<td>${total(gs.sc[s],gs.yb[s])}</td>`).join('')}</tr></tbody></table></div>`:'';
+ let hint='';
+ if(gs.phase==='play')hint=`${lucky?'<span class="lk">Lucky roll ready</span> ':''}${myTurn?(gs.rolls?(gs.rolls<3?'Tap dice to keep them, roll again, or score a glowing box.':'Score a glowing box.'):'Your turn: roll!'):x.esc(N[gs.cur])+' is rolling…'}`;
  let end='';
  if(gs.phase==='over'){const order=N.map((n,s)=>s).sort((a,b)=>total(gs.sc[b],gs.yb[b])-total(gs.sc[a],gs.yb[a]));
-  end=`<div class="panel"><h2>${x.esc(N[order[0]])} wins with ${total(gs.sc[order[0]],gs.yb[order[0]])}!</h2><ol class="rank">${order.map(s=>`<li>${x.esc(N[s])} <b>${total(gs.sc[s],gs.yb[s])}</b></li>`).join('')}</ol>${x.endButtons}</div>`}
- el.innerHTML=`<div class="fdw"><div class="fd-top"><div class="fd-dice">${dice}</div><div class="fd-ctl">${ctl}<p class="log">${x.log}</p></div></div><div class="scroll">${table}</div>${end}</div>`;
+  end=`<div class="panel lc-end"><div class="ribbon"><b>${order[0]===my&&!x.local?'You win!':x.esc(N[order[0]])+' wins!'}</b><span>${total(gs.sc[order[0]],gs.yb[order[0]])} points</span></div><ol class="rank">${order.map(s=>`<li>${x.esc(N[s])} <b>${total(gs.sc[s],gs.yb[s])}</b></li>`).join('')}</ol>${x.endButtons}</div>`}
+ el.innerHTML=`<div class="fdw"><div class="fd-pls">${pl}</div>
+  <div class="fd-tray"><div class="fd-dice">${dice}</div>${cb?`<div class="fd-fx">${cb}</div>`:''}</div>
+  <div class="fd-ctl">${gs.phase==='play'?rollB:''}<div class="fd-msg"><p class="hint">${hint}</p><p class="log">${x.log}</p></div></div>
+  ${card}<button class="lnk" data-a="full">${full?'Hide the full score sheet':'Compare all players'}</button>${table}${end}</div>`;
  el.onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;
   if(b.dataset.h!=null){const i=+b.dataset.h;hold[i]=hold[i]?0:1;render(el,gs,x);return}
+  if(b.dataset.v!=null){viewS=+b.dataset.v;render(el,gs,x);return}
   if(b.dataset.k!=null){x.send({t:'score',k:+b.dataset.k});return}
+  if(b.dataset.a==='full'){full=!full;render(el,gs,x);return}
   if(b.dataset.a==='roll')x.send({t:'roll',keep:hold})};
 }
 const RULES=`<p>Thirteen rounds. On your turn roll the five dice up to three times: after each roll, keep any dice you like and roll the rest. Then write a score in one empty box of your column. Every box is used once, so sometimes you must take a 0.</p>

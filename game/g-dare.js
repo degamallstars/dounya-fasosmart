@@ -146,7 +146,10 @@ function act(gs,P,s,a){
  return'Unknown move';
 }
 const turn=gs=>gs.phase==='over'?-1:gs.card?gs.card.who:gs.cur;
-let pickCat='',ang=0,lastSp=-1,timerEnd=0,timerI=0,endArm=0,spinUntil=0;
+let pickCat='',ang=0,lastSp=-1,timerEnd=0,timerI=0,endArm=0,spinUntil=0,lastPt=null,timerLen=30;
+const AVC=['#d9452b','#2f6fd6','#2f9e5b','#c4561f','#8e44ad','#d0466a','#1f8a8a','#b8860b'];
+const FLAME='<svg viewBox="0 0 16 20" aria-hidden="true"><path d="M8 1c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-6 0 2 1 3 2 3 0-3-1-5 1-8z"/></svg>';
+const heat=c=>`<span class="td-heat" aria-label="Heat ${c.sips} of 4">${[1,2,3,4].map(i=>`<i class="${i<=c.sips?'on':''}">${FLAME}</i>`).join('')}</span>`;
 /* a green glass bottle: the neck points at whoever goes next */
 const BOTTLE=`<svg class="bottle" viewBox="0 0 60 190" style="" aria-hidden="true"><defs>
 <linearGradient id="tdG" x1="0" x2="1"><stop offset="0" stop-color="#0a3a22"/><stop offset=".3" stop-color="#2fae69"/><stop offset=".55" stop-color="#1d8a4f"/><stop offset="1" stop-color="#08311c"/></linearGradient>
@@ -165,35 +168,39 @@ function render(el,gs,x){
   if(gs.spin){const R=43;ring=`<div class="ring"><div class="mat"></div>${N.map((n,i)=>{const a=i/gs.n*Math.PI*2-Math.PI/2;return`<span class="rn${i===gs.cur?' on':''}" style="left:${50+Math.cos(a)*R}%;top:${50+Math.sin(a)*R}%"><i>${x.esc(n.slice(0,1).toUpperCase())}</i>${x.esc(n)}</span>`}).join('')}${BOTTLE.replace('style=""',`style="transform:rotate(${ang}deg)"`)}</div>`}
   main=`<div class="td-card td-pick">${ring}<p class="td-who">${mine&&!x.local?'Your turn':nm(gs.cur)+'\'s turn'}</p><h2>Truth or dare?</h2>`;
   if(mine)main+=`<div class="td-cats" role="group" aria-label="Category"><button class="chip${!pickCat?' on':''}" data-c="">Any</button>${gs.cats.map(k=>`<button class="chip${pickCat===k?' on':''}${C[k].adult?' adult':''}" data-c="${k}">${C[k].name}</button>`).join('')}</div>
-   <div class="td-btns"><button class="btn big t" data-y="t">Truth</button><button class="btn big d" data-y="d">Dare</button></div><button class="btn ghost" data-y="r">Surprise me</button>`;
+   <div class="td-choose"><button class="td-ch t" data-y="t"><span class="g">?</span><b>Truth</b><small>Answer honestly</small></button><button class="td-ch d" data-y="d"><span class="g">!</span><b>Dare</b><small>Do the challenge</small></button></div><button class="btn ghost td-rnd" data-y="r">Surprise me</button>`;
   else main+=`<p class="soft">Waiting for ${nm(gs.cur)} to choose…</p>`;
   main+='</div>';
  }else if(gs.phase==='card'){
   const k=gs.card,cat=C[k.c],text=cat[k.y][k.i],m=k.tw==='double'?2:1;
   const tw=TW[k.tw];
-  main=`<div class="td-card show ${k.y==='t'?'is-t':'is-d'} cat-${k.c}"><p class="td-who">${nm(k.who)}${k.who!==gs.cur?' (handed by '+nm(gs.cur)+')':''}</p><p class="td-type">${k.y==='t'?'Truth':'Dare'} · ${cat.name}</p>
+  main=`<div class="td-card show ${k.y==='t'?'is-t':'is-d'} cat-${k.c}"><span class="td-big" aria-hidden="true">${k.y==='t'?'?':'!'}</span><p class="td-who">${nm(k.who)}${k.who!==gs.cur?' (handed by '+nm(gs.cur)+')':''}</p><p class="td-type">${k.y==='t'?'Truth':'Dare'} · ${cat.name} ${heat(cat)}</p>
   ${tw?`<p class="td-tw"><b>${tw[0]}</b> ${tw[1]}</p>`:''}<h2>${x.esc(text)}</h2>
-  ${k.y==='d'?`<p class="td-timer"><button class="btn ghost" data-tm="30">30 s timer</button><span id="tdT"></span></p>`:''}
-  ${mine?`<div class="td-btns"><button class="btn acc big" data-a="done">${k.y==='t'?'Answered':'Done it'}${m>1?' (+2)':''}</button><button class="btn big" data-a="skip">${gs.drinks?'Pass: drink '+cat.sips*m:'Pass (−'+m+')'}</button></div>
+  ${k.y==='d'?`<div class="td-timer"><svg class="td-ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="44"/><circle class="fg" id="tdR" cx="50" cy="50" r="44"/></svg><span id="tdT">${timerEnd>Date.now()?'':'30s'}</span><button class="btn ghost" data-tm="30">${timerEnd>Date.now()?'Restart':'Start timer'}</button></div>`:''}
+  ${mine?`<div class="td-btns"><button class="btn big td-ok" data-a="done"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>${k.y==='t'?'Answered':'Done it'}${m>1?' (+2)':''}</button><button class="btn big td-no" data-a="skip">${gs.drinks?'Pass: drink '+cat.sips*m:'Pass (−'+m+')'}</button></div>
    ${k.tw==='potato'?`<div class="td-give"><p>Hand it to:</p>${N.map((n,i)=>i===k.who?'':`<button class="chip" data-to="${i}">${x.esc(n)}</button>`).join('')}</div>`:''}`
    :`<p class="soft">${gs.drinks?'If '+nm(k.who)+' passes, they drink '+cat.sips*m+'.':'Everyone watches…'}</p>`}
   ${cat.adult?'<p class="td-note">Anyone can say no to a card that involves them, no explanation needed. Pick a different player instead.</p>':''}</div>`;
  }else{
   const order=N.map((n,i)=>i).sort((a,b)=>gs.pt[b]-gs.pt[a]);
-  main=`<div class="panel"><h2>Most daring: ${nm(order[0])}</h2>${gs.drinks?`<p>Thirstiest: ${nm(N.map((n,i)=>i).sort((a,b)=>gs.sip[b]-gs.sip[a])[0])}</p>`:''}${x.endButtons}</div>`;
+  main=`<div class="panel lc-end"><div class="ribbon"><b>${nm(order[0])}</b><span>the most daring · ${gs.pt[order[0]]} points</span></div>${gs.drinks?`<p>Thirstiest: ${nm(N.map((n,i)=>i).sort((a,b)=>gs.sip[b]-gs.sip[a])[0])}</p>`:''}${x.endButtons}</div>`;
  }
- const board=`<table class="sc td-sc"><tr><th>Player</th><th>Points</th>${gs.drinks?'<th>Sips</th>':''}<th>Passes</th></tr>${N.map((n,i)=>`<tr${i===doer&&gs.phase!=='over'?' class="on"':''}><td>${x.esc(n)}</td><td>${gs.pt[i]}</td>${gs.drinks?`<td>${gs.sip[i]}</td>`:''}<td>${gs.skp[i]}</td></tr>`).join('')}</table>`;
+ const gain={};if(lastPt&&lastPt.length===gs.pt.length)gs.pt.forEach((v,i)=>{if(v!==lastPt[i])gain[i]=v-lastPt[i]});lastPt=gs.pt.slice();
+ const strip=`<div class="td-pls">${N.map((n,i)=>`<div class="td-pl${i===doer&&gs.phase!=='over'?' on':''}"><span class="av" style="background:${AVC[i%AVC.length]}">${x.esc(n.trim().charAt(0).toUpperCase())}</span><span class="nm"><b>${x.esc(n)}</b><small>${gs.pt[i]} pts${gs.drinks?' · '+gs.sip[i]+' sips':''}</small></span>${gain[i]?`<em class="td-gain${gain[i]<0?' neg':''}">${gain[i]>0?'+':''}${gain[i]}</em>`:''}</div>`).join('')}</div>`;
+ const board=gs.phase!=='over'?'':`<table class="sc td-sc"><tr><th>Player</th><th>Points</th>${gs.drinks?'<th>Sips</th>':''}<th>Passes</th></tr>${N.map((n,i)=>`<tr${i===doer&&gs.phase!=='over'?' class="on"':''}><td>${x.esc(n)}</td><td>${gs.pt[i]}</td>${gs.drinks?`<td>${gs.sip[i]}</td>`:''}<td>${gs.skp[i]}</td></tr>`).join('')}</table>`;
  const oldB=el.querySelector('.bottle');
- el.innerHTML=`<div class="td">${main}<p class="log">${x.log}</p>${board}${gs.drinks?'<p class="soft small">Drinking mode: 18+ and legal drinking age only. Water counts, and nobody has to drink.</p>':''}${x.isHost&&gs.phase!=='over'?`<div class="row">${!mine&&!x.local?`<button class="btn ghost" data-a="skipturn">Skip ${nm(doer)}'s turn</button>`:''}<button class="btn ghost" data-a="end">${endArm?'Tap again to end the game':'End the game'}</button></div>`:''}</div>`;
+ el.innerHTML=`<div class="td">${strip}${main}<p class="log">${x.log}</p>${board}${gs.drinks?'<p class="soft small">Drinking mode: 18+ and legal drinking age only. Water counts, and nobody has to drink.</p>':''}${x.isHost&&gs.phase!=='over'?`<div class="row">${!mine&&!x.local?`<button class="btn ghost" data-a="skipturn">Skip ${nm(doer)}'s turn</button>`:''}<button class="btn ghost" data-a="end">${endArm?'Tap again to end the game':'End the game'}</button></div>`:''}</div>`;
  if(oldB&&Date.now()<spinUntil){const nb=el.querySelector('.bottle');if(nb)nb.replaceWith(oldB)}   /* keep a spinning bottle spinning */
  if(gs.spin&&gs.phase==='pick'&&gs.sp!==lastSp){
   const target=gs.cur/gs.n*360,base=ang-((ang%360)+360)%360;let to=base+target+(lastSp<0?0:1080);if(lastSp>=0)spinUntil=Date.now()+2300;if(to<ang)to+=360;lastSp=gs.sp;
   const b=el.querySelector('.bottle');ang=to;if(b)requestAnimationFrame(()=>requestAnimationFrame(()=>{b.style.transform=`rotate(${to}deg)`}));
  }
- const tick=()=>{const t=el.querySelector('#tdT');const left=Math.ceil((timerEnd-Date.now())/1000);if(!t||left<0){clearInterval(timerI);if(t)t.textContent='Time!';return}t.textContent=left+' s'};
+ const tick=()=>{const t=el.querySelector('#tdT'),r=el.querySelector('#tdR');const ms=timerEnd-Date.now(),left=Math.ceil(ms/1000);
+  if(r)r.style.strokeDashoffset=String(276.5*(1-Math.max(0,ms)/(timerLen*1000)));
+  if(!t||left<=0){clearInterval(timerI);if(t){t.textContent='Time!';t.parentNode.classList.add('up')}return}t.textContent=left+'s';t.parentNode.classList.toggle('low',left<=5)};
  if(timerEnd>Date.now()){clearInterval(timerI);timerI=setInterval(tick,250);tick()}
  el.onclick=e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.tm){timerEnd=Date.now()+(+b.dataset.tm)*1000;clearInterval(timerI);timerI=setInterval(tick,250);tick();return}
+  if(b.dataset.tm){timerLen=+b.dataset.tm;timerEnd=Date.now()+timerLen*1000;b.textContent='Restart';const tw=b.parentNode;tw.classList.remove('up','low');clearInterval(timerI);timerI=setInterval(tick,250);tick();return}
   if(b.dataset.c!=null){pickCat=b.dataset.c;render(el,gs,x);return}
   if(b.dataset.y){x.send({t:'pick',y:b.dataset.y,c:pickCat||undefined});pickCat='';timerEnd=0;return}
   if(b.dataset.to!=null){x.send({t:'give',to:+b.dataset.to});return}

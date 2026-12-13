@@ -199,6 +199,9 @@ function cardHTML(c,o={}){
  return`<button class="lc c-${k?(o.col?'k k-'+o.col:'k'):c[0]}${o.cls?' '+o.cls:''}" data-c="${c}"${o.i!=null?` data-i="${o.i}"`:''}${o.dis?' disabled':''} aria-label="${name(c,o.col)}"><span class="cn">${glyph(v)}</span><span class="cm">${glyph(v)}</span><span class="cn cb">${glyph(v)}</span></button>`;
 }
 const ORDERV='0123456789SRDWF';
+const AVC=['#d9452b','#2f6fd6','#2f9e5b','#c4561f','#8e44ad','#d0466a','#1f8a8a','#b8860b'];
+const avc=n=>{let h=0;for(const c of String(n))h=(h*31+c.charCodeAt(0))>>>0;return AVC[h%AVC.length]};
+const BOTSVG='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg>';
 /* can card j join the cards already picked (indexes into hand h)? */
 function canAdd(R,h,sel,j){const c=h[j];if(c[0]==='k'||sel.includes(j))return false;const cs=sel.map(i=>h[i]).concat(c);
  return(R.combo&&isCombo(cs))||(R.chain&&isChain(cs))}
@@ -215,17 +218,30 @@ function render(el,gs,x){
  const nm=i=>x.esc(N[i]);
  /* opponents in seating order after me */
  const opp=[];for(let k=1;k<gs.n;k++)opp.push((Math.max(my,0)+k)%gs.n);if(my<0)opp.unshift(0);
- const chip=i=>{const n=cards(gs.hands[i]).length,on=i===gs.cur&&gs.phase==='play';
-  return`<div class="lc-opp${on?' on':''}"><span class="av">${x.esc(N[i].slice(0,1).toUpperCase())}</span><div><b>${nm(i)}</b><small>${n} card${n===1?'':'s'}${gs.tgt?' · '+gs.sc[i]+' pts':''}</small></div>${n===1?'<em class="tag">Last card</em>':''}${gs.vuln===i?'<em class="tag bad">No call!</em>':''}</div>`};
+ /* seats around the table: the next player sits on my left, then round the far side to my right */
+ const others=opp.filter(i=>i!==my),K=others.length;
+ const seat=(i,k)=>{const n=cards(gs.hands[i]).length,on=i===gs.cur&&gs.phase==='play';
+  const th=Math.PI+(k+1)*Math.PI/(K+1),px=50+47*Math.cos(th),py=K===1?4:50+50*Math.sin(th)+(Math.abs(Math.cos(th))>.6?6:0);
+  const m=Math.min(n,K>4?4:8),fan=Array.from({length:m},(_,j)=>`<i style="--r:${((j-(m-1)/2)*(m>5?7:9)).toFixed(1)}deg;--x:${((j-(m-1)/2)*(K>4?3:5)).toFixed(1)}px"></i>`).join('');
+  return`<div class="lc-seat${on?' on':''}${K>4?' sm':''}" style="left:${px.toFixed(1)}%;top:${py.toFixed(1)}%"><span class="lc-av" style="--ac:${avc(N[i])}">${x.bots&&x.bots[i]?BOTSVG:x.esc(N[i].trim().slice(0,1).toUpperCase())}<em class="lc-cnt">${n}</em></span><b class="lc-nm">${nm(i)}</b>${gs.tgt&&gs.sc[i]&&K<=4?`<small class="lc-pts">${gs.sc[i]} pts</small>`:''}${n===1?'<em class="tag">Last card</em>':''}${gs.vuln===i?'<em class="tag bad">No call!</em>':''}<div class="lc-fan" aria-hidden="true">${fan}</div></div>`};
  const fresh=gs.last&&gs.last.k!==seenK;if(gs.last)seenK=gs.last.k;
  const pend=gs.pend;
- const center=`<div class="lc-table"><button class="lc-deck" id="lcDraw"${myTurn&&!gs.drawn&&(!pend||pend.t==='stack')?'':' disabled'} aria-label="Draw a card"><span>${gs.dn}</span></button>
-  <div class="lc-pile">${gs.pile>1?'<i class="under"></i>':''}${cardHTML(gs.top,{col:gs.top[0]==='k'?gs.col:'',cls:fresh?'pop':''})}</div>
-  <div class="lc-info"><p><span class="dot d-${gs.col||'k'}"></span>${gs.col?CN[gs.col]:'Colour to pick'}</p><p><span class="dir${gs.dir>0?'':' ccw'}">↻</span>${gs.dir>0?'Clockwise':'Counter-clockwise'}</p>${pend&&pend.t==='stack'?`<p class="stack">+${pend.n} waiting</p>`:''}</div></div>`;
+ /* a short burst in the middle of the table for action cards */
+ let fx='';
+ if(fresh&&gs.last&&gs.last.cs){const cs=gs.last.cs,v=cs.map(c=>c[1]),plus=v.filter(c=>c==='D').length*2+v.filter(c=>c==='F').length*4,cc=gs.col||'k';
+  if(plus)fx=`<div class="lc-fx plus c-${cc}">+${pend&&pend.t==='stack'?pend.n:plus}</div>`;
+  else if(v.includes('S'))fx=`<div class="lc-fx c-${cc}">${GL.S}</div>`;
+  else if(v.includes('R'))fx=`<div class="lc-fx rev c-${cc}">${GL.R}</div>`;
+  else if(v.includes('W'))fx=`<div class="lc-fx c-${cc}">${GL.W}</div>`}
+ const under=gs.pile>2?'<i class="under u2"></i><i class="under"></i>':gs.pile>1?'<i class="under"></i>':'';
+ const center=`<div class="lc-mid"><svg class="lc-swirl ${gs.dir>0?'cw':'ccw'} s-${gs.col||'k'}" viewBox="0 0 200 200" aria-hidden="true"><g>${[0,90,180,270].map(a=>`<g transform="rotate(${a} 100 100)"><path d="M100 18a82 82 0 0 1 70 40"/><path class="hd" d="M160 42l14 22-26 2z"/></g>`).join('')}</g></svg>
+  <button class="lc-deck" id="lcDraw"${myTurn&&!gs.drawn&&(!pend||pend.t==='stack')?'':' disabled'} aria-label="Draw a card, ${gs.dn} left"><i></i><i></i><span>${gs.dn}</span></button>
+  <div class="lc-pile">${under}${cardHTML(gs.top,{col:gs.top[0]==='k'?gs.col:'',cls:fresh?'pop':''})}</div>
+  ${pend&&pend.t==='stack'?`<p class="stack">+${pend.n}</p>`:''}${fx}</div>`;
+ const colTag=`<p class="lc-col"><span class="dot d-${gs.col||'k'}"></span>${gs.col?CN[gs.col]:'Colour to pick'} · ${gs.dir>0?'clockwise':'counter-clockwise'}</p>`;
  let bar='';
  if(gs.phase==='play'){
   if(gs.vuln>=0&&gs.vuln!==my&&(my>=0||x.local))bar+=`<button class="btn warn" data-a="catch">Catch ${nm(gs.vuln)}!</button>`;
-  if(gs.vuln===my&&my>=0)bar+=`<button class="btn acc" data-a="call">Last card!</button>`;
   if(myTurn){
    if(pend&&pend.t==='pick')bar+=`<p class="lc-ask">Pick the starting colour</p>`+COLS.map(c=>`<button class="btn col c-${c}" data-col="${c}">${CN[c]}</button>`).join('');
    else if(pend&&pend.t==='chal')bar+=`<p class="lc-ask">${nm(pend.by)} played Wild Draw Four. Take 4, or challenge: if they had a ${CN[gs.prev]} card they draw 4; if not, you draw 6.</p><button class="btn" data-a="accept">Take 4</button><button class="btn warn" data-a="challenge">Challenge</button>`;
@@ -236,14 +252,14 @@ function render(el,gs,x){
     if(pend&&pend.t==='stack')bar+=`<p class="lc-ask">Stack a ${pend.k==='D'?'+2 or +4':'+4'} to pass it on, or pick up ${pend.n}.</p><button class="btn warn" data-a="accept">Pick up ${pend.n}</button>`;
     else if(gs.drawn)bar+=`<p class="lc-ask">You drew ${name(gs.drawn)}. Play it or keep it.</p><button class="btn" data-a="pass">Keep it</button>`;
     else bar+=`<button class="btn" data-a="draw">Draw${R.dtm?' until I can play':' a card'}</button>`;
-    if(h.length===2||(sel.length&&h.length-sel.length===1))bar+=`<button class="btn${arm?' acc':' ghost'}" data-a="arm" aria-pressed="${arm}">${arm?'Last card called ✓':'Call Last card'}</button>`;
    }
   }else bar+=`<p class="lc-ask">${my>=0?'Waiting for '+nm(gs.cur):nm(gs.cur)+' is playing'}…${R.jump&&my>=0&&h.includes(gs.top)?' You can jump in!':''}</p>`;
  }
  let end='';
  if(gs.phase!=='play'){
   const rows=N.map((n,i)=>`<tr${i===gs.rw?' class="win"':''}><td>${x.esc(n)}</td><td>${cards(gs.hands[i]).length} left</td><td>${gs.sc[i]}</td></tr>`).join('');
-  end=`<div class="panel"><h2>${gs.phase==='over'?nm(gs.gw)+' wins the game!':nm(gs.rw)+' wins round '+gs.round}</h2><p>${gs.rs} points from the cards left in other hands.${gs.tgt?' First to '+gs.tgt+' wins.':''}</p><table class="sc"><tr><th>Player</th><th>Hand</th><th>Score</th></tr>${rows}</table>
+  const wi=gs.phase==='over'?gs.gw:gs.rw;
+  end=`<div class="panel lc-end"><div class="ribbon"><b>${wi===my&&!x.local?'You win!':nm(wi)+' wins!'}</b><span>${gs.phase==='over'?'the game':'round '+gs.round} · +${gs.rs}</span></div><p>${gs.rs} points from the cards left in other hands.${gs.tgt?' First to '+gs.tgt+' wins.':''}</p><table class="sc"><tr><th>Player</th><th>Hand</th><th>Score</th></tr>${rows}</table>
   ${gs.phase==='round'?(x.isHost?'<button class="btn acc" data-a="next">Deal the next round</button>':'<p class="soft">Waiting for the host to deal…</p>'):x.endButtons}</div>`;
  }
  const idx=h.map((c,i)=>i);if(sorted)idx.sort((a,b)=>(h[a][0]===h[b][0]?0:'rygbk'.indexOf(h[a][0])-'rygbk'.indexOf(h[b][0]))||ORDERV.indexOf(h[a][1])-ORDERV.indexOf(h[b][1]));
@@ -258,11 +274,13 @@ function render(el,gs,x){
  const step=per>1?Math.min(CW+6,(W-CW)/(per-1)):0,ov=Math.floor(step-CW);
  const chunks=[];for(let r=0;r<idx.length;r+=per)chunks.push(idx.slice(r,r+per));
  const hand=chunks.map(ch=>`<div class="lc-row">${ch.map(card).join('')}</div>`).join('');
+ const callB=gs.phase!=='play'||my<0?'':gs.vuln===my?`<button class="lc-call hot" data-a="call"><span>Last<br>card!</span></button>`
+  :myTurn&&!ask&&!(pend&&(pend.t==='pick'||pend.t==='chal'))&&(h.length===2||(sel.length&&h.length-sel.length===1))?`<button class="lc-call${arm?' on':''}" data-a="arm" aria-pressed="${arm}"><span>${arm?'Called':'Last<br>card!'}</span></button>`:'';
  const rulesOn=Object.keys(RULES0).filter(k=>R[k]).map(k=>({stack:'Stacking',combo:'Combos',chain:'Chains',jump:'Jump-in',sz:'7-0',dtm:'Draw to match'})[k]);
- el.innerHTML=`<div class="lc-wrap"><div class="lc-opps">${opp.filter(i=>i!==my).map(chip).join('')}</div>${center}
-  <p class="log">${x.log}</p>${rulesOn.length?`<p class="lc-rules">${rulesOn.join(' · ')}</p>`:''}
-  ${my>=0?`<div class="lc-tray${myTurn?' turn':''}"><div class="lc-bar">${bar}</div><div class="lc-hand${rows>1?' multi':''}${small?' small':''}" style="--ov:${ov}px">${hand}</div>
-   <div class="lc-me"><b>${myTurn?'Your turn':x.esc(N[my])}</b><span>${h.length} card${h.length===1?'':'s'}${gs.tgt?' · '+gs.sc[my]+' pts':''}</span><button class="lnk" data-a="sort">${sorted?'Sorted':'Sort'}</button></div></div>`:`<div class="lc-bar">${bar}</div>`}
+ el.innerHTML=`<div class="lc-wrap"><div class="lc-felt${K>4?' many':''}"><div class="lc-wood"></div>${others.map(seat).join('')}${center}</div>
+  ${colTag}<p class="log">${x.log}</p>${rulesOn.length?`<p class="lc-rules">${rulesOn.join(' · ')}</p>`:''}
+  ${my>=0?`<div class="lc-tray${myTurn?' turn':''}"><div class="lc-bar">${bar}</div>${callB}<div class="lc-hand${rows>1?' multi':''}${small?' small':''}" style="--ov:${ov}px">${hand}</div>
+   <div class="lc-me"><span class="lc-av me${myTurn?' on':''}" style="--ac:${avc(N[my])}">${x.esc(N[my].trim().slice(0,1).toUpperCase())}</span><b>${myTurn?'Your turn':x.esc(N[my])}</b><span>${h.length} card${h.length===1?'':'s'}${gs.tgt?' · '+gs.sc[my]+' pts':''}</span><button class="lnk" data-a="sort">${sorted?'Sorted':'Sort'}</button></div></div>`:`<div class="lc-bar">${bar}</div>`}
   ${end}</div>`;
  const send=a=>{sel=[];ask=null;arm=false;x.send(a)};
  const finish=()=>{const cs=sel.map(i=>h[i]).filter(Boolean);if(!cs.length){sel=[];ask=null;render(el,gs,x);return}const lastC=cs[cs.length-1];

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Kono: Sahel flight</title>
-<meta name="claude:search" content="Kono is a one-tap 3D browser arcade game: tap, click or press Space to flap a village weaver bird through gaps between mud-brick towers. Wind moves the savanna grass and tree canopies, villages smoke, and the run grows harder from dawn through a dusty harmattan to a starry night. Cinematic look with soft focus, glow and painted clouds; similar to classic flappy-style endless tappers.">
+<meta name="claude:search" content="Kono is a one-tap 2D browser arcade game: tap, click or press Space to flap a village weaver bird through gaps between mud-brick towers over a painted Sahel savanna. The run grows harder from dawn through a dusty harmattan to a starry night, with medals and unlockable birds; similar to classic flappy-style endless tappers.">
 <meta name="theme-color" content="#4a2316">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -38,6 +38,7 @@ kbd{background:#ffffff1f;border-radius:6px;padding:0 6px;font:inherit}
  .stage{height:auto;aspect-ratio:420/740;width:calc(min(92dvh,900px)*420/740);border-radius:28px;box-shadow:0 0 0 8px #2a120a,0 0 0 10px #8a4a2a,0 30px 60px #0008}
 }
 canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(130% 95% at 50% 45%,#0000 55%,#1a0a0459 100%)}
 #flash{position:absolute;inset:0;pointer-events:none;background:#fff;opacity:0}
 .hud{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 2.2cqh);display:grid;justify-items:center;gap:.6cqh;pointer-events:none;transition:opacity .3s}
 .hud[hidden]{display:grid;opacity:0}
@@ -67,8 +68,6 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
 .btn:focus-visible,.skin:focus-visible,.icon:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .row{display:flex;gap:3cqw;flex-wrap:wrap;justify-content:center}
 .skins{display:flex;gap:1.8cqw;justify-content:center;flex-wrap:wrap}
-.gfx{margin:0;padding:.7cqh 2.2cqh;min-height:36px;border-radius:99px;border:0;background:#0006;color:#fff;font:600 max(12px,1.7cqh)/1 "Baloo 2",system-ui,sans-serif;cursor:pointer}
-.gfx:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .skin{position:relative;width:16cqw;padding:.6cqh 0 .5cqh;border-radius:1.6cqh;border:3px solid transparent;background:#3a241a99;color:#fff;font:700 max(11px,1.55cqh)/1.1 "Baloo 2",system-ui,sans-serif;cursor:pointer;display:grid;justify-items:center;gap:.2cqh}
 .skin img{width:13cqw;aspect-ratio:4/3;display:block}
 .skin[aria-pressed=true]{border-color:var(--acc);background:#ffffff55}
@@ -104,6 +103,7 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
  <div class="hud" id="hud" hidden><div id="score">0</div><div id="prog"><span id="pName">Dawn</span><i><em id="pBar"></em></i></div></div>
  <div id="banner"><small id="bSmall">Stage 2</small><b id="bName">Noon</b></div>
  <div id="ready" hidden><b>Get ready</b><span></span><p>Tap to flap</p></div>
+ <div id="vig"></div>
  <div id="flash"></div>
  <button class="icon" id="pauseBtn" aria-label="Pause" hidden><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
  <button class="icon" id="mute" aria-label="Mute sound" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path id="cross" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none"/></svg></button>
@@ -115,7 +115,6 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
   <button class="btn primary" id="play">Play</button>
   <p class="hint">Tap, click or press Space to flap</p>
   <p class="best">Best <b id="mBest">0</b></p>
-  <button class="gfx" id="gfx" aria-label="Change graphics quality">Graphics: Auto</button>
  </section>
 
  <section class="panel" id="over" hidden>
@@ -136,8 +135,6 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
  <div id="load">Loading the Sahel…</div>
 </main>
 
-<script src="three.min.js"></script>
-<script>window.THREE||document.write('<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"><\/script>')</script>
 <script src="kono.js"></script>
 </body>
 </html>

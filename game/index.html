@@ -67,7 +67,9 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
 .btn:focus-visible,.skin:focus-visible,.icon:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .row{display:flex;gap:3cqw;flex-wrap:wrap;justify-content:center}
 .skins{display:flex;gap:1.8cqw;justify-content:center;flex-wrap:wrap}
-.skin{position:relative;width:16cqw;padding:.6cqh 0 .5cqh;border-radius:1.6cqh;border:3px solid transparent;background:#ffffff2e;color:#fff;font:700 max(11px,1.55cqh)/1.1 "Baloo 2",system-ui,sans-serif;cursor:pointer;display:grid;justify-items:center;gap:.2cqh;backdrop-filter:blur(4px)}
+.gfx{margin:0;padding:.7cqh 2.2cqh;min-height:36px;border-radius:99px;border:0;background:#0006;color:#fff;font:600 max(12px,1.7cqh)/1 "Baloo 2",system-ui,sans-serif;cursor:pointer}
+.gfx:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.skin{position:relative;width:16cqw;padding:.6cqh 0 .5cqh;border-radius:1.6cqh;border:3px solid transparent;background:#3a241a99;color:#fff;font:700 max(11px,1.55cqh)/1.1 "Baloo 2",system-ui,sans-serif;cursor:pointer;display:grid;justify-items:center;gap:.2cqh}
 .skin img{width:13cqw;aspect-ratio:4/3;display:block}
 .skin[aria-pressed=true]{border-color:var(--acc);background:#ffffff55}
 .skin:disabled{cursor:not-allowed}
@@ -81,7 +83,7 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
 .nums span{display:block;font-size:max(12px,1.8cqh);font-weight:700;color:#a0603a}
 .nums b{display:block;font-size:6cqh;line-height:1}
 .note{margin:0;min-height:3cqh;font-size:max(14px,2.4cqh);font-weight:700;color:var(--acc);text-shadow:0 2px 4px #0009}
-.icon{position:absolute;top:calc(env(safe-area-inset-top) + 2cqh);width:max(44px,10cqw);height:max(44px,10cqw);border-radius:50%;border:0;background:#0003;color:#fff;display:grid;place-items:center;cursor:pointer;z-index:2;backdrop-filter:blur(4px)}
+.icon{position:absolute;top:calc(env(safe-area-inset-top) + 2cqh);width:max(44px,10cqw);height:max(44px,10cqw);border-radius:50%;border:0;background:#0006;color:#fff;display:grid;place-items:center;cursor:pointer;z-index:2}
 .icon svg{width:55%;height:55%}
 #mute{right:3cqw}#pauseBtn{left:3cqw}
 .icon[hidden]{display:none}
@@ -113,6 +115,7 @@ canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
   <button class="btn primary" id="play">Play</button>
   <p class="hint">Tap, click or press Space to flap</p>
   <p class="best">Best <b id="mBest">0</b></p>
+  <button class="gfx" id="gfx" aria-label="Change graphics quality">Graphics: Auto</button>
  </section>
 
  <section class="panel" id="over" hidden>

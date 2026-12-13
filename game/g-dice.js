@@ -23,15 +23,17 @@ function allowed(d,sc){
 const upper=sc=>sc.slice(0,6).reduce((a,v)=>a+(v||0),0);
 const total=(sc,yb)=>sc.reduce((a,v)=>a+(v||0),0)+(upper(sc)>=63?35:0)+yb*100;
 
-function setup(n){return{gs:{n,sc:Array.from({length:n},()=>Array(13).fill(null)),yb:Array(n).fill(0),cur:0,dice:[1,2,3,4,5],held:[0,0,0,0,0],rolls:0,round:1,phase:'play',k:0},priv:{},log:'@0 starts. Up to three rolls a turn.'}}
+function setup(n,o){o=o||{};return{gs:{n,lk:Array(n).fill(o.lucky?1:0),sc:Array.from({length:n},()=>Array(13).fill(null)),yb:Array(n).fill(0),cur:0,dice:[1,2,3,4,5],held:[0,0,0,0,0],rolls:0,round:1,phase:'play',k:0},priv:{},log:'@0 starts. Up to three rolls a turn.'}}
 function act(gs,P,s,a){
  if(gs.phase!=='play')return'The game is over';
  if(s!==gs.cur)return'Not your turn';
  if(a.t==='roll'){
-  if(gs.rolls>=3)return'No rolls left: pick a box';
+  const lucky=gs.rolls>=3&&gs.lk&&gs.lk[s]>0;
+  if(gs.rolls>=3&&!lucky)return'No rolls left: pick a box';
+  if(lucky){gs.lk[s]--;gs.rolls=2}
   const keep=gs.rolls&&Array.isArray(a.keep)?a.keep.map(v=>v?1:0).slice(0,5):[0,0,0,0,0];
   gs.dice=gs.dice.map((v,i)=>keep[i]?v:1+(Math.random()*6|0));gs.held=keep;gs.rolls++;gs.k++;
-  return{gs,log:'@'+s+' rolls'+(gs.rolls>1?' again':'')+'.'+(Math.max(...counts(gs.dice))===5?' Five of a kind!':'')};
+  return{gs,log:'@'+s+(lucky?' uses the Lucky roll!':' rolls'+(gs.rolls>1?' again':'')+'.')+(Math.max(...counts(gs.dice))===5?' Five of a kind!':'')};
  }
  if(a.t==='score'){
   if(!gs.rolls)return'Roll first';
@@ -61,6 +63,7 @@ function bot(gs,P,s){
   return w};
  const bestK=ok.slice().sort((a,b)=>want(b)-want(a))[0];
  const c=counts(d),mx=Math.max(...c);
+ if(gs.rolls===3&&gs.lk&&gs.lk[s]&&want(bestK)<-6&&gs.round>4){let face=6,b=-1;for(let v=6;v>=1;v--){const w=c[v]*10+(sc[v-1]==null?3:0)+v*.3;if(w>b){b=w;face=v}}return{t:'roll',keep:d.map(v=>v===face?1:0)}}
  const done=(sc[11]==null&&mx===5)||(sc[10]==null&&run(d)>=5)||(sc[8]==null&&value(d,8,sc)===25&&mx<4);
  if(gs.rolls<3&&!done){
   let keep=[0,0,0,0,0];
@@ -83,9 +86,10 @@ let hold=[0,0,0,0,0],holdK=-1,lastK=-1;
 function render(el,gs,x){
  const my=x.my,N=x.names,myTurn=my===gs.cur&&gs.phase==='play',ck=gs.cur*100+gs.round;
  if(holdK!==ck||!gs.rolls){hold=[0,0,0,0,0];holdK=ck}
+ const lockAll=gs.rolls>=3&&!(gs.lk&&gs.lk[gs.cur]);
  const rolled=gs.k!==lastK;lastK=gs.k;
  const sc=gs.sc[gs.cur],ok=gs.rolls?allowed(gs.dice,sc):[];
- const dice=gs.dice.map((v,i)=>`<button class="fd${hold[i]&&myTurn?' held':''}${rolled&&gs.rolls&&!gs.held[i]?' roll':''}" data-h="${i}"${!myTurn||!gs.rolls||gs.rolls>=3?' disabled':''} aria-pressed="${!!hold[i]}" aria-label="Die showing ${v}${hold[i]?', held':''}">${gs.rolls?dieSVG(v):dieSVG(v).replace('#fff8ec','#ffffff40')}</button>`).join('');
+ const dice=gs.dice.map((v,i)=>`<button class="fd${hold[i]&&myTurn?' held':''}${rolled&&gs.rolls&&!gs.held[i]?' roll':''}" data-h="${i}"${!myTurn||!gs.rolls||lockAll?' disabled':''} aria-pressed="${!!hold[i]}" aria-label="Die showing ${v}${hold[i]?', held':''}">${gs.rolls?dieSVG(v):dieSVG(v).replace('#fff8ec','#ffffff40')}</button>`).join('');
  const head=N.map((n,s)=>`<th class="${s===gs.cur&&gs.phase==='play'?'on':''}${s===my?' me':''}">${x.esc(n)}</th>`).join('');
  const row=(k)=>`<tr><td><b>${CATS[k][0]}</b><small>${CATS[k][1]}</small></td>${N.map((n,s)=>{const v=gs.sc[s][k];
   if(v!=null)return`<td class="v">${v}</td>`;
@@ -97,8 +101,8 @@ function render(el,gs,x){
   ${sumRow('Five of a kind bonus',s=>gs.yb[s]?'+'+gs.yb[s]*100:'')}${sumRow('Total',s=>total(gs.sc[s],gs.yb[s]),'tot')}</tbody></table>`;
  let ctl='';
  if(gs.phase==='play'){
-  if(myTurn)ctl=gs.rolls<3?`<button class="btn acc big" data-a="roll">${gs.rolls?'Roll again ('+(3-gs.rolls)+' left)':'Roll the dice'}</button>`:'';
-  ctl+=`<p class="hint">${myTurn?(gs.rolls?(gs.rolls<3?'Tap dice to keep them, roll again, or pick a box in the sheet.':'Pick a box in the sheet.'):'Your turn: roll!'):x.esc(N[gs.cur])+' is rolling… (round '+gs.round+' of 13)'}</p>`;
+  if(myTurn)ctl=gs.rolls<3?`<button class="btn acc big" data-a="roll">${gs.rolls?'Roll again ('+(3-gs.rolls)+' left)':'Roll the dice'}</button>`:gs.lk&&gs.lk[my]?`<button class="btn big lucky" data-a="roll">Use your Lucky roll</button>`:'';
+  ctl+=`<p class="hint">${gs.lk&&gs.lk[gs.cur]?'<span class="lk">Lucky roll ready</span> ':''}${myTurn?(gs.rolls?(gs.rolls<3?'Tap dice to keep them, roll again, or pick a box in the sheet.':'Pick a box in the sheet.'):'Your turn: roll!'):x.esc(N[gs.cur])+' is rolling… (round '+gs.round+' of 13)'}</p>`;
  }
  let end='';
  if(gs.phase==='over'){const order=N.map((n,s)=>s).sort((a,b)=>total(gs.sc[b],gs.yb[b])-total(gs.sc[a],gs.yb[a]));
@@ -113,7 +117,9 @@ const RULES=`<p>Thirteen rounds. On your turn roll the five dice up to three tim
 <ul><li><b>Ones to Sixes</b>: the total of that number. If these six boxes add up to 63 or more you get a <b>35 bonus</b>.</li>
 <li><b>Three / Four of a kind</b>: at least 3 or 4 dice the same, scores the total of all five dice.</li><li><b>Full house</b>: three of one number and two of another, 25.</li>
 <li><b>Small straight</b>: four in a row, 30. <b>Large straight</b>: five in a row, 40.</li><li><b>Five of a kind</b>: all five dice the same, 50. <b>Chance</b>: any dice, scores their total.</li>
-<li>Each extra five of a kind scores a <b>100 bonus</b> if your Five of a kind box holds 50. It also works as a joker: you must use the matching upper box if it's free, otherwise any lower box at full value (25, 30, 40), otherwise take 0 in an upper box.</li></ul><p>Highest total after 13 rounds wins.</p>`;
+<li>Each extra five of a kind scores a <b>100 bonus</b> if your Five of a kind box holds 50. It also works as a joker: you must use the matching upper box if it's free, otherwise any lower box at full value (25, 30, 40), otherwise take 0 in an upper box.</li></ul><p>Highest total after 13 rounds wins.</p><p><b>Kono twist</b> (optional): each player has one <b>Lucky roll</b> per game, a fourth roll to use on any turn.</p>`;
 (window.GAMES=window.GAMES||{}).dice={id:'dice',name:'Five Dice',min:1,max:6,bots:true,line:'Roll, keep, roll again: fill 13 boxes for the best score',
- opts:[],setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{value,allowed,total}};
+ opts:[{k:'lucky',label:'Lucky roll: one extra roll per player, once a game',type:'bool',def:false}],
+ presets:[['Classic rules',{lucky:false}],['Kono twist',{lucky:true}]],
+ setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{value,allowed,total}};
 })();

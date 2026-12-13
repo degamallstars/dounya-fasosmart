@@ -11,11 +11,12 @@ const YARD=[[0,0],[0,9],[9,9],[9,0]],FIN=[[7,6.35],[6.35,7],[7,7.65],[7.65,7]];
 const abs=(col,p)=>(col*13+p)%52;
 const COLS_FOR={2:[0,2],3:[0,1,2],4:[0,1,2,3]};
 
-function setup(n){
- const gs={n,cl:COLS_FOR[n],tk:Array.from({length:n},()=>[-1,-1,-1,-1]),cur:0,die:0,rolled:false,six:0,mv:[],done:[],phase:'play',last:null,k:0};
- return{gs,priv:{},log:'@0 rolls first. Roll a 6 to bring a token out.'};
+function setup(n,o){
+ o=o||{};const R={exit:!!o.exit,star:!!o.star,quick:!!o.quick};
+ const gs={n,R,cl:COLS_FOR[n],tk:Array.from({length:n},()=>[R.quick?0:-1,-1,-1,-1]),cur:0,die:0,rolled:false,six:0,mv:[],done:[],phase:'play',last:null,k:0};
+ return{gs,priv:{},log:'@0 rolls first. Roll a '+(R.exit?'1 or 6':'6')+' to bring a token out.'};
 }
-function legal(gs,s,d){const r=[];gs.tk[s].forEach((p,i)=>{if(p===-1){if(d===6)r.push(i)}else if(p<56&&p+d<=56)r.push(i)});return r}
+function legal(gs,s,d){const r=[],R=gs.R||{};gs.tk[s].forEach((p,i)=>{if(p===-1){if(d===6||(R.exit&&d===1))r.push(i)}else if(p<56&&p+d<=56)r.push(i)});return r}
 function nextSeat(gs){gs.six=0;gs.rolled=false;gs.mv=[];if(gs.phase!=='play')return;let i=gs.cur;for(let k=0;k<gs.n;k++){i=(i+1)%gs.n;if(!gs.done.includes(i)){gs.cur=i;return}}}
 function move(gs,s,t){
  const d=gs.die,from=gs.tk[s][t],to=from===-1?0:from+d,col=gs.cl[s];let log='',caps=[];
@@ -29,7 +30,8 @@ function move(gs,s,t){
  if(gs.tk[s].every(p=>p===56)){gs.done.push(s);log+=' @'+s+' has finished, place '+gs.done.length+'!';
   if(gs.done.length>=gs.n-1){for(let i=0;i<gs.n;i++)if(!gs.done.includes(i))gs.done.push(i);gs.phase='over';gs.mv=[];return log}
   nextSeat(gs);return log}
- const again=(d===6&&gs.six<3)||caps.length||to===56;
+ const star=(gs.R||{}).star&&to<=50&&[8,21,34,47].includes(abs(col,to));if(star)log+=' Lucky star!';
+ const again=(d===6&&gs.six<3)||caps.length||to===56||star;
  if(again){gs.rolled=false;gs.mv=[];log+=' Roll again.'}else nextSeat(gs);
  return log;
 }
@@ -83,8 +85,8 @@ function boardSVG(){
  s+=`<polygon points="6,6 7.5,7.5 6,9" fill="${HEX[0]}"/><polygon points="6,6 9,6 7.5,7.5" fill="${HEX[1]}"/><polygon points="9,6 9,9 7.5,7.5" fill="${HEX[2]}"/><polygon points="6,9 9,9 7.5,7.5" fill="${HEX[3]}"/>`;
  return`<svg viewBox="-.1 -.1 15.2 15.2" class="ludo-b" role="img" aria-label="Ludo board"><rect x="-.1" y="-.1" width="15.2" height="15.2" rx=".4" fill="#5a3320"/>${s}<g class="toks"></g></svg>`;
 }
-function spot(gs,s,i){
- const col=gs.cl[s],p=gs.tk[s][i];
+function spot(gs,s,i,pp){
+ const col=gs.cl[s],p=pp==null?gs.tk[s][i]:pp;
  if(p===-1){const[r,c]=YARD[col];const o=[[1.75,1.75],[1.75,4.25],[4.25,1.75],[4.25,4.25]][i];return[c+o[1],r+o[0],'y']}
  if(p===56){const[r,c]=FIN[col];return[c+(i-1.5)*.18,r+(i-1.5)*.18,'f']}
  const[r,c]=p>50?HOME[col][p-51]:TRACK[abs(col,p)];return[c+.5,r+.5,'t'];
@@ -98,8 +100,16 @@ function render(el,gs,x){
  for(let s=0;s<gs.n;s++)for(let i=0;i<4;i++){const[cx,cy,k]=spot(gs,s,i);const key=k==='t'?cx+','+cy:s+'-'+i;(at[key]=at[key]||[]).push(pos.length);pos.push({s,i,cx,cy})}
  for(const k in at){const l=at[k];if(l.length>1)l.forEach((j,n)=>{const a=n/l.length*Math.PI*2;pos[j].cx+=Math.cos(a)*.2;pos[j].cy+=Math.sin(a)*.2;pos[j].sm=1})}
  if(g.children.length!==pos.length){g.innerHTML=pos.map(p=>`<g class="tok" data-s="${p.s}" data-i="${p.i}"><circle r=".4" class="ring"/><circle r=".34" fill="${HEX[gs.cl[p.s]]}" stroke="#2a160a" stroke-width=".07"/><circle r=".14" fill="#fff" opacity=".55" cx="-.08" cy="-.09"/></g>`).join('')}
+ const L=gs.last,hop=L&&L.k!==render.lk&&render.lk!=null;render.lk=L?L.k:null;
+ const steps=hop&&L.from>=0?L.to-L.from:0,HOP=Math.max(70,Math.min(130,900/(steps||1)));
+ clearTimeout(render.ht);(render.hops||[]).forEach(clearTimeout);render.hops=[];
  [...g.children].forEach((t,j)=>{const p=pos.find(q=>q.s==t.dataset.s&&q.i==t.dataset.i);const can=myTurn&&gs.rolled&&gs.mv.includes(p.i)&&p.s===my;
-  t.style.transform=`translate(${p.cx}px,${p.cy}px) scale(${p.sm?.78:1})`;t.classList.toggle('can',can);t.classList.toggle('mine',p.s===my)});
+  const fin=`translate(${p.cx}px,${p.cy}px) scale(${p.sm?.78:1})`;
+  t.classList.toggle('can',can);t.classList.toggle('mine',p.s===my);
+  if(hop&&steps>0&&p.s===L.s&&p.i===L.t){t.classList.add('hop');
+   for(let k=1;k<=steps;k++){const[cx,cy]=spot(gs,L.s,L.t,L.from+k);render.hops.push(setTimeout(()=>{t.style.transform=k===steps?fin:`translate(${cx}px,${cy}px) scale(1.12)`;if(k===steps)setTimeout(()=>t.classList.remove('hop'),HOP)},HOP*(k-1)))}}
+  else if(hop&&L.cap&&L.cap.includes(p.s)&&steps>0&&t.style.transform!==fin){render.hops.push(setTimeout(()=>{t.style.transform=fin},HOP*steps+150))}
+  else t.style.transform=fin});
  el.querySelector('.ludo-pl').innerHTML=N.map((n,s)=>`<div class="lp${s===gs.cur&&gs.phase==='play'?' on':''}"><i style="background:${HEX[gs.cl[s]]}"></i><b>${x.esc(n)}</b><small>${gs.done.includes(s)?'Place '+(gs.done.indexOf(s)+1):gs.tk[s].filter(p=>p===56).length+'/4 home'}</small></div>`).join('');
  el.querySelector('.ludo-die').innerHTML=gs.die?`<div class="dw${gs.k!==render.k?' roll':''}">${die(gs.die,HEX[gs.cl[gs.cur]])}</div>`:'';render.k=gs.k;
  el.querySelector('.log').innerHTML=x.log;
@@ -118,7 +128,9 @@ const RULES=`<p>Get all four of your tokens around the board and into your home 
 <ul><li>Roll a <b>6</b> to bring a token out of your yard onto your start square.</li><li>A 6 gives you another roll. Three 6s in a row and you lose the turn.</li>
 <li>Land exactly on a lone opponent token to send it back to its yard, and roll again. Tokens on a <b>star</b> or coloured start square are safe, and two tokens of one colour on a square protect each other.</li>
 <li>After one lap your tokens turn into your coloured home column. You need the exact number to reach home, and getting a token home earns another roll.</li>
-<li>First player with all four tokens home wins; the others play on for the places.</li></ul>`;
+<li>First player with all four tokens home wins; the others play on for the places.</li></ul><p><b>Kono twists</b> (optional): leave the yard on a 1 as well as a 6, lucky stars that give a bonus roll, and a quick start with one token already out.</p>`;
 (window.GAMES=window.GAMES||{}).ludo={id:'ludo',name:'Ludo',min:2,max:4,bots:true,line:'Race your four tokens home and knock rivals back',
- opts:[],setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{TRACK,HOME,abs,legal}};
+ opts:[{k:'exit',label:'Leave the yard on a 1 or a 6',type:'bool',def:false},{k:'star',label:'Lucky stars: landing on a star gives a bonus roll',type:'bool',def:false},{k:'quick',label:'Quick start: one token already out',type:'bool',def:false}],
+ presets:[['Classic rules',{exit:false,star:false,quick:false}],['Kono twists',{exit:true,star:true,quick:true}]],
+ setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{TRACK,HOME,abs,legal}};
 })();

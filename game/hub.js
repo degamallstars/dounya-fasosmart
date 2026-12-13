@@ -18,6 +18,26 @@ let pid=ses.get('pid');if(!pid){pid=rid(10);ses.set('pid',pid)}
 const me={pid,name:clean(store.get('name',''))};
 const TABLE_ACTS=['start','again','lobby','kick','bot','opts','stand'];
 
+/* ---------------- sound ---------------- */
+const SFX={c:null,mute:!!store.get('mute',false)};
+function au(){if(!SFX.c){const A=window.AudioContext||window.webkitAudioContext;if(!A)return null;try{SFX.c=new A()}catch(e){return null}}if(SFX.c.state==='suspended')SFX.c.resume().catch(()=>{});return SFX.c}
+function tone(f,d,type,v,slide,dl){const c=au();if(!c)return;const t=c.currentTime+(dl||0),o=c.createOscillator(),g=c.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(40,f+slide),t+d);
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v||.12,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(c.destination);o.start(t);o.stop(t+d+.03)}
+function noise(d,v,dl,fq){const c=au();if(!c)return;const t=c.currentTime+(dl||0),b=c.createBuffer(1,Math.ceil(c.sampleRate*d),c.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=(Math.random()*2-1)*(1-i/a.length);
+ const s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=b;f.type='bandpass';f.frequency.value=fq||2000;g.gain.value=v||.15;s.connect(f).connect(g).connect(c.destination);s.start(t)}
+const PLAY={card:()=>{noise(.09,.22,0,2600);tone(520,.07,'triangle',.06)},draw:()=>noise(.14,.16,0,1300),dice:()=>{for(let i=0;i<6;i++)noise(.035,.2,i*.055,2400+i*200)},
+ win:()=>[523,659,784,1046].forEach((f,i)=>tone(f,.28,'triangle',.13,0,i*.11)),bad:()=>tone(320,.32,'sawtooth',.07,-170),call:()=>{tone(880,.12,'square',.06);tone(1175,.2,'square',.06,0,.11)},
+ flip:()=>tone(420,.16,'triangle',.1,320),turn:()=>{tone(660,.09,'sine',.1);tone(990,.14,'sine',.1,0,.09)},tick:()=>tone(700,.05,'sine',.05),move:()=>tone(500,.06,'triangle',.08,120)};
+function sfx(k){if(SFX.mute)return;try{(PLAY[k]||PLAY.tick)()}catch(e){}}
+const sndOf=m=>/wins|finished|out of cards|gets a token home|Five of a kind!|Bonus/.test(m)?'win':/caught|sent back|challenged|picks up|loses the turn|drinks \d|passes\. −|draws [2468]/.test(m)?'bad':/Last card!/.test(m)?'call':/rolls/.test(m)?'dice':/plays|jumps in/.test(m)?'card':/draws/.test(m)?'draw':/picks (Truth|Dare)|hands the card/.test(m)?'flip':/moves|brings/.test(m)?'move':'tick';
+addEventListener('pointerdown',()=>au(),{once:true,capture:true});
+function confetti(){
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const c=document.createElement('canvas'),g=c.getContext('2d'),W=c.width=innerWidth,H2=c.height=innerHeight;c.className='confetti';document.body.appendChild(c);
+ const cols=['#f7c815','#d9452b','#2f9e5b','#2f6fd6','#fff8ec'],P=Array.from({length:140},()=>({x:W/2+(Math.random()-.5)*W*.3,y:H2*.35,vx:(Math.random()-.5)*14,vy:-Math.random()*16-4,r:Math.random()*6.3,s:5+Math.random()*7,c:cols[Math.random()*5|0]}));
+ const t0=performance.now();(function f(t){g.clearRect(0,0,W,H2);for(const p of P){p.vy+=.45;p.vx*=.99;p.x+=p.vx;p.y+=p.vy;p.r+=.2;g.save();g.translate(p.x,p.y);g.rotate(p.r);g.fillStyle=p.c;g.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);g.restore()}
+  if(t-t0<2600)requestAnimationFrame(f);else c.remove()})(t0);
+}
 let toastT=0;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2600)}
 
@@ -96,7 +116,8 @@ function cleanOpts(G,v){const o=defOpts(G);if(!v||typeof v!=='object')return o;
   else if(d.type==='multi'&&Array.isArray(x)){const ok=x.filter(k=>d.choices.some(c=>c[0]===k));if(ok.length)o[d.k]=ok}}
  return o}
 function optsHTML(G,o,edit){
- return(G.opts||[]).map(d=>{const v=o[d.k];
+ const pre=G.presets?`<div class="opt"><span>Quick setup</span><div class="chips">${G.presets.map((p,i)=>`<button type="button" class="chip pre${preMatch(o,p[1])?' on':''}" data-pre="${i}"${edit?'':' disabled'}>${p[0]}</button>`).join('')}</div></div>`:'';
+ return pre+(G.opts||[]).map(d=>{const v=o[d.k];
   if(d.type==='select')return`<label class="opt"><span>${d.label}</span><select data-o="${d.k}"${edit?'':' disabled'}>${d.choices.map(c=>`<option value="${c[0]}"${c[0]===v?' selected':''}>${c[1]}</option>`).join('')}</select></label>`;
   if(d.type==='bool')return`<label class="chk"><input type="checkbox" data-o="${d.k}"${v?' checked':''}${edit?'':' disabled'}>${d.label}</label>`;
   if(d.type==='multi')return`<div class="opt"><span>${d.label}</span><div class="chips">${d.choices.map(c=>`<button type="button" class="chip${v.includes(c[0])?' on':''}" data-m="${d.k}" data-v="${c[0]}"${edit?'':' disabled'} aria-pressed="${v.includes(c[0])}">${c[1]}</button>`).join('')}</div></div>`;
@@ -107,7 +128,8 @@ function readOpts(root,G,o){
  root.querySelectorAll('[data-o]').forEach(i=>{const d=G.opts.find(x=>x.k===i.dataset.o);if(!d)return;n[d.k]=d.type==='bool'?i.checked:d.choices.find(c=>String(c[0])===i.value)[0]});
  return n;
 }
-const isAdult=(G,o)=>G.id==='dare'&&(o.drinks||(o.cats||[]).includes('spicy'));
+const isAdult=(G,o)=>G.id==='dare'&&(o.drinks||(o.cats||[]).some(k=>(G.adultKeys||[]).includes(k)));
+const preMatch=(o,v)=>Object.keys(v).every(k=>JSON.stringify(o[k])===JSON.stringify(v[k]));
 
 /* ---------------- setup screen (choose online or this device) ---------------- */
 let SET=null;
@@ -138,6 +160,7 @@ function drawSetup(){
 function setupClick(e){
  const b=e.target.closest('button');if(!b||b.disabled)return;const s=SET,G=GAMES[s.g];
  syncSetup();
+ if(b.dataset.pre!=null){Object.assign(s.opts,clone(G.presets[+b.dataset.pre][1]));drawSetup();return}
  if(b.dataset.m){const k=b.dataset.m,v=b.dataset.v,l=s.opts[k];const i=l.indexOf(v);if(i>=0){if(l.length>1)l.splice(i,1)}else l.push(v);drawSetup();return}
  if(b.dataset.pb!=null){const p=s.pl[+b.dataset.pb];p.bot=!p.bot;p.name=p.bot?botName(s.pl):(p.name&&!BOTN.includes(p.name)?p.name:'Player '+(+b.dataset.pb+1));drawSetup();return}
  if(b.dataset.pr!=null){s.pl.splice(+b.dataset.pr,1);drawSetup();return}
@@ -327,6 +350,9 @@ function render(){
  let gv=el.querySelector('#gview');
  if(!gv||gv.dataset.g!==T.g){el.innerHTML='<div id="gview"></div><div id="gfoot"></div>';gv=el.querySelector('#gview');gv.dataset.g=T.g}
  const ctx={my,names:T.seats.map(s=>s.name+(s.bot?' (cpu)':'')),esc,log:fmtLog(T),isHost:host,local:TB.local,send,endButtons};
+ if(T.log&&T.log.k!==TB.logK){if(TB.logK!=null)sfx(sndOf(T.log.m));TB.logK=T.log.k}
+ const tn=G.turn(T.gs);if(!TB.local&&tn===my&&my>=0&&TB.lastTurn!==tn+'|'+T.ver&&TB.lastTurn&&TB.lastTurn.split('|')[0]!=String(tn))setTimeout(()=>sfx('turn'),250);TB.lastTurn=tn+'|'+T.ver;
+ const ov=!!G.over(T.gs);if(ov&&TB.wasOver===false){confetti();sfx('win')}TB.wasOver=ov;
  try{G.render(gv,T.gs,ctx)}catch(e){console.error(e);gv.innerHTML='<p class="hint">Something went wrong showing this game.</p>'}
  el.querySelector('#gfoot').innerHTML=!TB.local&&my<0?`<p class="hint" style="margin-top:16px">You're watching this game. You'll get a seat at the next one.</p>`:'';
 }
@@ -356,6 +382,8 @@ function hubClick(e){
   if(a==='kick'){send({t:'kick',i:+b.dataset.i});return}
   if(a==='start'&&isAdult(GAMES[TB.T.g],TB.T.opts)&&!TB.adultOk){TB.adultOk=true;toast('Adult content: tap Start again to confirm everyone is 18+');return}
   send({t:a});return}
+ const pr=e.target.closest('[data-pre]');
+ if(pr&&TB&&TB.isHost&&TB.T.phase==='lobby'){const G=GAMES[TB.T.g];send({t:'opts',v:Object.assign(clone(TB.T.opts),clone(G.presets[+pr.dataset.pre][1]))});return}
  const m=e.target.closest('[data-m]');
  if(m&&TB&&TB.isHost&&TB.T.phase==='lobby'){const o=clone(TB.T.opts),k=m.dataset.m,v=m.dataset.v,l=o[k];const i=l.indexOf(v);if(i>=0){if(l.length>1)l.splice(i,1)}else l.push(v);send({t:'opts',v:o})}
 }
@@ -383,6 +411,8 @@ $('#tBody').addEventListener('click',hubClick);
 $('#tBody').addEventListener('change',hubChange);
 $('#leave').addEventListener('click',()=>leaveTable());
 $('#tRules').addEventListener('click',()=>TB&&TB.T&&rules(TB.T.g));
+const drawMute=()=>{const b=$('#mute');b.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/>'+(SFX.mute?'<path d="M17 9l5 6M22 9l-5 6"/>':'<path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>')+'</svg>';b.setAttribute('aria-label',SFX.mute?'Turn sound on':'Turn sound off')};
+$('#mute').addEventListener('click',()=>{SFX.mute=!SFX.mute;store.set('mute',SFX.mute);drawMute();sfx('tick')});drawMute();
 $('#shX').addEventListener('click',()=>{$('#sheet').hidden=true});
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')$('#sheet').hidden=true});
 $('#konoX').addEventListener('click',closeKono);

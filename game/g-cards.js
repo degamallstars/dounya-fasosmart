@@ -1,6 +1,7 @@
 /* Last Card: a colour-matching shedding game for 2 to 8 players.
    Deck of 108: in each of four colours one 0, two each of 1-9, Skip, Reverse and Draw Two; plus 4 Wild and 4 Wild Draw Four.
-   Cards are two-letter codes: colour (r y g b, k for wild) + value (0-9, S skip, R reverse, D draw two, W wild, F wild draw four). */
+   Cards are two-letter codes: colour (r y g b, k for wild) + value (0-9, S skip, R reverse, D draw two, W wild, F wild draw four).
+   House rules (each optional): combos, stacking, jump-in, seven-zero, draw until you can play. */
 (()=>{
 const COLS=['r','y','g','b'],CN={r:'Red',y:'Gold',g:'Green',b:'Blue'};
 const shuf=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -9,7 +10,9 @@ const pts=c=>c[0]==='k'?50:/\d/.test(c[1])?+c[1]:20;
 function fullDeck(){const d=[];for(const c of COLS){d.push(c+'0');for(const v of'123456789SRD')d.push(c+v,c+v)}for(let i=0;i<4;i++)d.push('kW','kF');return d}
 const canPlay=(gs,c)=>c[0]==='k'||c[0]===gs.col||(gs.top[0]!=='k'&&c[1]===gs.top[1]);
 const nxt=(gs,i,k=1)=>((i+gs.dir*k)%gs.n+gs.n)%gs.n;
-const name=(c,col)=>{const v=c[1];const base=v==='S'?'Skip':v==='R'?'Reverse':v==='D'?'Draw Two':v==='W'?'Wild':v==='F'?'Wild Draw Four':v;return c[0]==='k'?base+(col?' ('+CN[col]+')':''):CN[c[0]]+' '+base};
+const VN={S:'Skip',R:'Reverse',D:'Draw Two',W:'Wild',F:'Wild Draw Four'};
+const name=(c,col)=>{const b=VN[c[1]]||c[1];return c[0]==='k'?b+(col?' ('+CN[col]+')':''):CN[c[0]]+' '+b};
+const RULES0={stack:false,combo:false,jump:false,sz:false,dtm:false};
 
 function drawOne(gs,P,s){
  if(!P.draw.length){P.draw=shuf(P.disc);P.disc=[]}
@@ -31,20 +34,30 @@ function deal(gs,P){
  else if(c[1]==='D'){drawN(gs,P,first,2);gs.cur=nxt(gs,first);log+=' @'+first+' draws 2 and is skipped.'}
  gs.dn=P.draw.length;gs.pile=1;return log;
 }
-
 function setup(n,o){
- const gs={n,sc:Array(n).fill(0),tgt:o&&o.tgt!=null?+o.tgt:500,round:1,dealer:Math.random()*n|0,gw:-1},P={};
+ o=o||{};const R={};for(const k in RULES0)R[k]=!!o[k];
+ const gs={n,R,sc:Array(n).fill(0),tgt:o.tgt!=null?+o.tgt:500,round:1,dealer:Math.random()*n|0,gw:-1,k:0},P={};
  const log=deal(gs,P);return{gs,priv:P,log};
 }
-
 function endRound(gs,w){
  let s=0;for(let i=0;i<gs.n;i++)if(i!==w)for(const c of cards(gs.hands[i]))s+=pts(c);
- gs.sc[w]+=s;gs.rw=w;gs.rs=s;
+ gs.sc[w]+=s;gs.rw=w;gs.rs=s;gs.pend=null;gs.vuln=-1;
  if(gs.tgt===0||gs.sc[w]>=gs.tgt){gs.phase='over';gs.gw=w}else gs.phase='round';
  return' @'+w+' is out of cards and scores '+s+'!';
 }
+/* which cards may start a play by seat s right now */
+function firstOk(gs,s,c){
+ if(gs.phase!=='play')return false;
+ if(s!==gs.cur)return gs.R.jump&&!gs.pend&&gs.top[0]!=='k'&&c===gs.top;
+ const p=gs.pend;
+ if(p&&p.t==='stack')return(p.k==='D'&&c[1]==='D')||c==='kF';
+ if(p)return false;
+ if(gs.drawn)return c===gs.drawn;
+ return canPlay(gs,c);
+}
 
 function act(gs,P,s,a){
+ gs.k=(gs.k||0)+1;
  if(a.t==='next'){
   if(gs.phase!=='round')return'Nothing to do';
   gs.round++;gs.dealer=(gs.dealer+1)%gs.n;return{gs,log:deal(gs,P)};
@@ -58,9 +71,11 @@ function act(gs,P,s,a){
   if(gs.vuln!==s)return'Nothing to call';
   gs.vuln=-1;return{gs,log:'@'+s+' calls Last card!'};
  }
- if(s!==gs.cur)return'Not your turn';
- const hand=cards(gs.hands[s]);let log='';
- if(gs.vuln>=0)gs.vuln=-1;   /* the next player began their turn: too late to catch */
+ const R=gs.R||RULES0;
+ const jumping=a.t==='play'&&s!==gs.cur;
+ if(s!==gs.cur&&!jumping)return'Not your turn';
+ const hand=cards(gs.hands[s]);
+ if(gs.vuln>=0&&gs.vuln!==s)gs.vuln=-1;   /* the next player began their turn: too late to catch */
  if(gs.pend&&gs.pend.t==='pick'){
   if(a.t!=='color'||!COLS.includes(a.c))return'Pick a colour';
   gs.col=a.c;gs.pend=null;return{gs,log:'@'+s+' picks '+CN[a.c]+'.'};
@@ -73,36 +88,54 @@ function act(gs,P,s,a){
    if(P.ill){drawN(gs,P,by,4);return{gs,log:'@'+s+' challenged and was right: @'+by+' had a '+CN[gs.prev]+' card and draws 4. @'+s+' plays on.'}}
    drawN(gs,P,s,6);gs.cur=nxt(gs,s);return{gs,log:'@'+s+' challenged but @'+by+' played it fairly: @'+s+' draws 6.'};
   }
-  return'Accept the 4 cards or challenge';
+  return'Take the 4 cards or challenge';
+ }
+ if(gs.pend&&gs.pend.t==='stack'&&(a.t==='accept'||a.t==='draw')){
+  const n=gs.pend.n;gs.pend=null;drawN(gs,P,s,n);gs.cur=nxt(gs,s);gs.drawn='';return{gs,log:'@'+s+' picks up '+n+' cards.'};
  }
  if(a.t==='draw'){
   if(gs.drawn)return'You already drew';
-  const c=drawOne(gs,P,s);
-  if(c&&canPlay(gs,c)){gs.drawn=c;return{gs,log:'@'+s+' draws a card.'}}
-  gs.cur=nxt(gs,s);return{gs,log:'@'+s+' draws and passes.'};
+  let c=drawOne(gs,P,s),k=1;
+  if(R.dtm)while(c&&!canPlay(gs,c)){c=drawOne(gs,P,s);if(c)k++}
+  if(c&&canPlay(gs,c)){gs.drawn=c;return{gs,log:'@'+s+' draws '+(k>1?k+' cards':'a card')+'.'}}
+  gs.cur=nxt(gs,s);return{gs,log:'@'+s+' draws '+(k>1?k+' cards ':'')+'and passes.'};
  }
  if(a.t==='pass'){
   if(!gs.drawn)return'Draw a card first';
   gs.drawn='';gs.cur=nxt(gs,s);return{gs,log:'@'+s+' keeps the card and passes.'};
  }
  if(a.t!=='play')return'Unknown move';
- const c=a.c;
- if(typeof c!=='string'||!hand.includes(c))return'You don\'t have that card';
- if(gs.drawn&&c!==gs.drawn)return'You can only play the card you just drew';
- if(!canPlay(gs,c))return'That card doesn\'t match '+CN[gs.col]+' or '+name(gs.top);
- if(c[0]==='k'&&!COLS.includes(a.col))return'Pick a colour';
- if(c==='kF'){P.ill=hand.some(h=>h[0]===gs.col);gs.prev=gs.col}
- hand.splice(hand.indexOf(c),1);gs.hands[s]=hand.join('');
- P.disc.push(gs.top);gs.top=c;gs.col=c[0]==='k'?a.col:c[0];gs.drawn='';gs.pile=P.disc.length+1;gs.last={s,c};
- log='@'+s+' plays '+name(c,c[0]==='k'?a.col:'')+'.';
- const t=nxt(gs,s),out=!hand.length;
- if(c[1]==='S'){gs.cur=nxt(gs,s,2);log+=' @'+t+' is skipped.'}
- else if(c[1]==='R'){if(gs.n===2){gs.cur=s;log+=' @'+t+' is skipped.'}else{gs.dir*=-1;gs.cur=nxt(gs,s);log+=' Direction reversed.'}}
- else if(c[1]==='D'){drawN(gs,P,t,2);gs.cur=nxt(gs,s,2);log+=' @'+t+' draws 2 and is skipped.'}
- else if(c==='kF'){if(out){drawN(gs,P,t,4);log+=' @'+t+' draws 4.'}else{gs.pend={t:'chal',by:s};gs.cur=t}}
+ /* ---- play one card, or a combo of cards with the same value ---- */
+ const cs=Array.isArray(a.cs)?a.cs.slice(0,12):typeof a.c==='string'?[a.c]:[];
+ if(!cs.length)return'Pick a card';
+ const left=hand.slice();for(const c of cs){const i=left.indexOf(c);if(i<0)return'You don\'t have that card';left.splice(i,1)}
+ if(cs.length>1){if(!R.combo)return'Combos are off at this table';if(cs.some(c=>c[0]==='k'||c[1]!==cs[0][1]))return'A combo must be cards with the same number or symbol'}
+ if(!firstOk(gs,s,cs[0]))return jumping?'You can only jump in with the exact same card':gs.pend?'Play a draw card or pick up':gs.drawn?'You can only play the card you just drew':'That card doesn\'t match '+(gs.col?CN[gs.col]:'')+' or '+name(gs.top);
+ const lastC=cs[cs.length-1],v=cs[0][1],k=cs.length;
+ if(lastC[0]==='k'&&!COLS.includes(a.col))return'Pick a colour';
+ const seven=R.sz&&v==='7'&&left.length>0;
+ if(seven&&!(a.to>=0&&a.to<gs.n&&a.to!==s))return'Pick a player to swap hands with';
+ if(lastC==='kF'&&!R.stack){P.ill=hand.some(h=>h[0]===gs.col&&h[0]!=='k');gs.prev=gs.col}
+ const stackN=gs.pend&&gs.pend.t==='stack'?gs.pend.n:0;gs.pend=null;
+ if(jumping){gs.drawn='';gs.cur=s}
+ gs.hands[s]=left.join('');
+ P.disc.push(gs.top);for(const c of cs.slice(0,-1))P.disc.push(c);
+ gs.top=lastC;gs.col=lastC[0]==='k'?a.col:lastC[0];gs.drawn='';gs.pile=P.disc.length+1;gs.last={s,cs,k:gs.k};
+ let log=(jumping?'@'+s+' jumps in with ':'@'+s+' plays ')+(k>1?k+'× '+(VN[v]||v)+' ('+cs.map(c=>CN[c[0]]).join(', ')+')':name(lastC,lastC[0]==='k'?a.col:''))+'.';
+ const t=nxt(gs,s),out=!left.length;
+ if(v==='S'){gs.cur=nxt(gs,s,1+k);log+=k>1?' '+k+' players skipped.':' @'+t+' is skipped.'}
+ else if(v==='R'){if(gs.n===2){gs.cur=k%2?s:t;log+=' @'+t+' is skipped.'}else{if(k%2)gs.dir*=-1;gs.cur=nxt(gs,s);log+=k%2?' Direction reversed.':' Direction stays the same.'}}
+ else if(v==='D'){const n=stackN+2*k;
+  if(R.stack){if(out){drawN(gs,P,t,n);log+=' @'+t+' draws '+n+'.'}else{gs.pend={t:'stack',n,k:'D'};gs.cur=t;log+=' @'+t+' must stack or pick up '+n+'.'}}
+  else{drawN(gs,P,t,n);gs.cur=nxt(gs,s,2);log+=' @'+t+' draws '+n+' and is skipped.'}}
+ else if(v==='F'){const n=stackN+4;
+  if(R.stack){if(out){drawN(gs,P,t,n);log+=' @'+t+' draws '+n+'.'}else{gs.pend={t:'stack',n,k:'F'};gs.cur=t;log+=' @'+t+' must stack a +4 or pick up '+n+'.'}}
+  else if(out){drawN(gs,P,t,4);log+=' @'+t+' draws 4.'}else{gs.pend={t:'chal',by:s};gs.cur=t}}
  else gs.cur=t;
+ if(!out&&R.sz&&v==='7'){const a2=gs.hands[s];gs.hands[s]=gs.hands[a.to];gs.hands[a.to]=a2;log+=' @'+s+' swaps hands with @'+a.to+'!'}
+ if(!out&&R.sz&&v==='0'){const h=gs.hands.slice();for(let i=0;i<gs.n;i++)gs.hands[nxt(gs,i)]=h[i];log+=' Everyone passes their hand on!'}
  if(out)return{gs,log:log+endRound(gs,s)};
- if(hand.length===1){if(a.call)log+=' Last card!';else gs.vuln=s}
+ if(cards(gs.hands[s]).length===1){if(a.call)log+=' Last card!';else gs.vuln=s}
  return{gs,log};
 }
 
@@ -115,22 +148,29 @@ const turn=gs=>gs.phase==='play'?gs.cur:-1;
 
 function bot(gs,P,s){
  if(gs.phase!=='play')return null;
+ const R=gs.R||RULES0;
  if(gs.vuln>=0&&gs.vuln!==s&&Math.random()<.3)return{t:'catch'};
  if(gs.vuln===s&&Math.random()<.6)return{t:'call'};
- if(s!==gs.cur)return null;
  const h=cards(gs.hands[s]),cnt={r:0,y:0,g:0,b:0};for(const c of h)if(c[0]!=='k')cnt[c[0]]++;
  const best=COLS.slice().sort((a,b)=>cnt[b]-cnt[a])[0];
+ const fewest=()=>{let b=-1,bn=99;for(let i=0;i<gs.n;i++)if(i!==s){const n=cards(gs.hands[i]).length;if(n<bn){bn=n;b=i}}return b};
+ const combo=c=>{if(!R.combo||c[0]==='k')return[c];const same=h.filter(x=>x!==c&&x[1]===c[1]&&x[0]!=='k');const tail=same.sort((a,b)=>(a[0]===best)-(b[0]===best));return[c].concat(tail)};
+ const playIt=cs=>{const a={t:'play',cs,col:best,call:cards(gs.hands[s]).length-cs.length===1&&Math.random()<.95};
+  if(R.sz&&cs[0][1]==='7'){const f=fewest();a.to=f>=0?f:nxt(gs,s)}return a};
+ if(s!==gs.cur){
+  if(R.jump&&!gs.pend&&gs.top[0]!=='k'&&h.includes(gs.top)&&Math.random()<.35)return playIt(combo(gs.top).filter((c,i)=>i===0||c[1]===gs.top[1]));
+  return null;
+ }
  if(gs.pend&&gs.pend.t==='pick')return{t:'color',c:best};
  if(gs.pend&&gs.pend.t==='chal')return{t:Math.random()<.2?'challenge':'accept'};
- const call=h.length===2&&Math.random()<.95;
- if(gs.drawn)return Math.random()<.9?{t:'play',c:gs.drawn,col:best,call}:{t:'pass'};
+ if(gs.pend&&gs.pend.t==='stack'){const c=h.find(c=>firstOk(gs,s,c)&&c!=='kF')||h.find(c=>firstOk(gs,s,c));return c?playIt(combo(c)):{t:'accept'}}
+ if(gs.drawn)return Math.random()<.9?playIt([gs.drawn]):{t:'pass'};
  const ok=h.filter(c=>canPlay(gs,c));
  if(!ok.length)return{t:'draw'};
  const nextLow=cards(gs.hands[nxt(gs,s)]).length<=2;
- const score=c=>c==='kF'?-50:c==='kW'?-20:(cnt[c[0]]*3+(/[SRD]/.test(c[1])?(nextLow?30:4):0)+(+c[1]||0)*.3);
- /* a Wild Draw Four is only played when nothing else is legal (a fair play can't be challenged) */
+ const score=c=>c==='kF'?-50:c==='kW'?-20:(cnt[c[0]]*3+(/[SRD]/.test(c[1])?(nextLow?30:4):0)+(+c[1]||0)*.3+(R.combo?h.filter(x=>x[1]===c[1]).length*4:0));
  const fair=ok.filter(c=>c!=='kF');const pick=(fair.length?fair:ok).sort((a,b)=>score(b)-score(a))[0];
- return{t:'play',c:pick,col:best,call};
+ return playIt(combo(pick));
 }
 
 /* ---------- view ---------- */
@@ -140,35 +180,42 @@ const GL={S:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" 
 const glyph=v=>GL[v]||v;
 function cardHTML(c,o={}){
  const v=c[1],k=c[0]==='k';
- return`<button class="lc c-${k?(o.col?'k k-'+o.col:'k'):c[0]}${o.cls?' '+o.cls:''}" data-c="${c}"${o.dis?' disabled':''} aria-label="${name(c,o.col)}"><span class="cn">${glyph(v)}</span><span class="cm">${glyph(v)}</span><span class="cn cb">${glyph(v)}</span></button>`;
+ return`<button class="lc c-${k?(o.col?'k k-'+o.col:'k'):c[0]}${o.cls?' '+o.cls:''}" data-c="${c}"${o.i!=null?` data-i="${o.i}"`:''}${o.dis?' disabled':''} aria-label="${name(c,o.col)}"><span class="cn">${glyph(v)}</span><span class="cm">${glyph(v)}</span><span class="cn cb">${glyph(v)}</span></button>`;
 }
-let arm=false,wildFor='',seenLast=null;
+const ORDERV='0123456789SRDWF';
+let arm=false,sel=[],ask=null,sorted=true,seenK=-1,ctxKey='';
 function render(el,gs,x){
- const my=x.my,N=x.names,h=my>=0?cards(gs.hands[my]):[],myTurn=my===gs.cur&&gs.phase==='play';
- if(!myTurn){wildFor='';if(h.length!==2)arm=false}
- const opp=[];for(let k=1;k<=gs.n;k++){const i=(Math.max(my,0)+k)%gs.n;if(i===my)continue;opp.push(i)}
- if(my<0)opp.unshift(opp.pop());
+ const my=x.my,N=x.names,R=gs.R||RULES0,h=my>=0?cards(gs.hands[my]):[],myTurn=my===gs.cur&&gs.phase==='play';
+ const key=my+'|'+gs.cur+'|'+gs.top+'|'+gs.hands[Math.max(my,0)]+'|'+(gs.pend&&gs.pend.t)+'|'+gs.drawn;
+ if(key!==ctxKey){ctxKey=key;sel=sel.filter(i=>i<h.length&&firstOk(gs,my,h[sel[0]]));if(!sel.length)ask=null}
+ if(h.length!==2)arm=false;
  const nm=i=>x.esc(N[i]);
- const seat=i=>`<div class="lc-opp${i===gs.cur&&gs.phase==='play'?' on':''}"><b>${nm(i)}</b><span class="backs">${'<i></i>'.repeat(Math.min(cards(gs.hands[i]).length,9))}</span><small>${cards(gs.hands[i]).length} card${cards(gs.hands[i]).length===1?'':'s'}${gs.vuln===i?' · no call!':''}</small>${gs.tgt?`<em>${gs.sc[i]} pts</em>`:''}</div>`;
- let center='';
- const fresh=gs.last&&JSON.stringify(gs.last)!==seenLast;seenLast=JSON.stringify(gs.last);
- center=`<div class="lc-mid"><button class="lc-deck" id="lcDraw"${myTurn&&!gs.drawn&&!gs.pend?'':' disabled'} aria-label="Draw a card"><span>${gs.dn}</span></button>
-  <div class="lc-pile">${cardHTML(gs.top,{col:gs.top[0]==='k'?gs.col:'',cls:fresh?'pop':''})}</div>
-  <div class="lc-info"><span class="dot d-${gs.col||'k'}"></span>${gs.col?CN[gs.col]:'Colour to pick'}<br><span class="dir">${gs.dir>0?'↻':'↺'}</span> ${gs.dir>0?'Clockwise':'Counter-clockwise'}</div></div>`;
+ /* opponents in seating order after me */
+ const opp=[];for(let k=1;k<gs.n;k++)opp.push((Math.max(my,0)+k)%gs.n);if(my<0)opp.unshift(0);
+ const chip=i=>{const n=cards(gs.hands[i]).length,on=i===gs.cur&&gs.phase==='play';
+  return`<div class="lc-opp${on?' on':''}"><span class="av">${x.esc(N[i].slice(0,1).toUpperCase())}</span><div><b>${nm(i)}</b><small>${n} card${n===1?'':'s'}${gs.tgt?' · '+gs.sc[i]+' pts':''}</small></div>${n===1?'<em class="tag">Last card</em>':''}${gs.vuln===i?'<em class="tag bad">No call!</em>':''}</div>`};
+ const fresh=gs.last&&gs.last.k!==seenK;if(gs.last)seenK=gs.last.k;
+ const pend=gs.pend;
+ const center=`<div class="lc-table"><button class="lc-deck" id="lcDraw"${myTurn&&!gs.drawn&&(!pend||pend.t==='stack')?'':' disabled'} aria-label="Draw a card"><span>${gs.dn}</span></button>
+  <div class="lc-pile">${gs.pile>1?'<i class="under"></i>':''}${cardHTML(gs.top,{col:gs.top[0]==='k'?gs.col:'',cls:fresh?'pop':''})}</div>
+  <div class="lc-info"><p><span class="dot d-${gs.col||'k'}"></span>${gs.col?CN[gs.col]:'Colour to pick'}</p><p><span class="dir${gs.dir>0?'':' ccw'}">↻</span>${gs.dir>0?'Clockwise':'Counter-clockwise'}</p>${pend&&pend.t==='stack'?`<p class="stack">+${pend.n} waiting</p>`:''}</div></div>`;
  let bar='';
  if(gs.phase==='play'){
   if(gs.vuln>=0&&gs.vuln!==my&&(my>=0||x.local))bar+=`<button class="btn warn" data-a="catch">Catch ${nm(gs.vuln)}!</button>`;
   if(gs.vuln===my&&my>=0)bar+=`<button class="btn acc" data-a="call">Last card!</button>`;
   if(myTurn){
-   if(gs.pend&&gs.pend.t==='pick')bar+=`<span class="lc-ask">Pick the starting colour</span>`+COLS.map(c=>`<button class="btn col c-${c}" data-col="${c}">${CN[c]}</button>`).join('');
-   else if(gs.pend&&gs.pend.t==='chal')bar+=`<span class="lc-ask">${nm(gs.pend.by)} played Wild Draw Four. Take 4 cards, or challenge: if they had a ${CN[gs.prev]} card they draw 4 instead; if not, you draw 6.</span><button class="btn" data-a="accept">Take 4</button><button class="btn warn" data-a="challenge">Challenge</button>`;
-   else if(wildFor)bar+=`<span class="lc-ask">Choose a colour</span>`+COLS.map(c=>`<button class="btn col c-${c}" data-wild="${c}">${CN[c]}</button>`).join('')+`<button class="btn ghost" data-a="nowild">Cancel</button>`;
+   if(pend&&pend.t==='pick')bar+=`<p class="lc-ask">Pick the starting colour</p>`+COLS.map(c=>`<button class="btn col c-${c}" data-col="${c}">${CN[c]}</button>`).join('');
+   else if(pend&&pend.t==='chal')bar+=`<p class="lc-ask">${nm(pend.by)} played Wild Draw Four. Take 4, or challenge: if they had a ${CN[gs.prev]} card they draw 4; if not, you draw 6.</p><button class="btn" data-a="accept">Take 4</button><button class="btn warn" data-a="challenge">Challenge</button>`;
+   else if(ask&&ask.t==='col')bar+=`<p class="lc-ask">Choose the new colour</p>`+COLS.map(c=>`<button class="btn col c-${c}" data-wild="${c}">${CN[c]}</button>`).join('')+`<button class="btn ghost" data-a="cancel">Back</button>`;
+   else if(ask&&ask.t==='to')bar+=`<p class="lc-ask">Seven: swap hands with…</p>`+opp.filter(i=>i!==my).map(i=>`<button class="btn" data-to="${i}">${nm(i)} (${cards(gs.hands[i]).length})</button>`).join('')+`<button class="btn ghost" data-a="cancel">Back</button>`;
+   else if(sel.length)bar+=`<p class="lc-ask">${sel.length>1?'Combo: the last card picked sets the colour.':'Add more cards with the same '+(/\d/.test(h[sel[0]][1])?'number':'symbol')+', or play it.'}</p><button class="btn acc" data-a="go">Play ${sel.length} card${sel.length>1?'s':''}</button><button class="btn ghost" data-a="clear">Clear</button>`;
    else{
-    if(gs.drawn)bar+=`<span class="lc-ask">You drew ${name(gs.drawn)}. Play it or keep it.</span><button class="btn" data-a="pass">Keep it</button>`;
-    else bar+=`<button class="btn" data-a="draw">Draw a card</button>`;
-    if(h.length===2)bar+=`<button class="btn${arm?' acc':' ghost'}" data-a="arm" aria-pressed="${arm}">${arm?'Last card called ✓':'Call Last card'}</button>`;
+    if(pend&&pend.t==='stack')bar+=`<p class="lc-ask">Stack a ${pend.k==='D'?'+2 or +4':'+4'} to pass it on, or pick up ${pend.n}.</p><button class="btn warn" data-a="accept">Pick up ${pend.n}</button>`;
+    else if(gs.drawn)bar+=`<p class="lc-ask">You drew ${name(gs.drawn)}. Play it or keep it.</p><button class="btn" data-a="pass">Keep it</button>`;
+    else bar+=`<button class="btn" data-a="draw">Draw${R.dtm?' until I can play':' a card'}</button>`;
+    if(h.length===2||(sel.length&&h.length-sel.length===1))bar+=`<button class="btn${arm?' acc':' ghost'}" data-a="arm" aria-pressed="${arm}">${arm?'Last card called ✓':'Call Last card'}</button>`;
    }
-  }else if(gs.phase==='play')bar+=`<span class="lc-ask">${my>=0?'Waiting for '+nm(gs.cur):nm(gs.cur)+' is playing'}…</span>`;
+  }else bar+=`<p class="lc-ask">${my>=0?'Waiting for '+nm(gs.cur):nm(gs.cur)+' is playing'}…${R.jump&&my>=0&&h.includes(gs.top)?' You can jump in!':''}</p>`;
  }
  let end='';
  if(gs.phase!=='play'){
@@ -176,29 +223,61 @@ function render(el,gs,x){
   end=`<div class="panel"><h2>${gs.phase==='over'?nm(gs.gw)+' wins the game!':nm(gs.rw)+' wins round '+gs.round}</h2><p>${gs.rs} points from the cards left in other hands.${gs.tgt?' First to '+gs.tgt+' wins.':''}</p><table class="sc"><tr><th>Player</th><th>Hand</th><th>Score</th></tr>${rows}</table>
   ${gs.phase==='round'?(x.isHost?'<button class="btn acc" data-a="next">Deal the next round</button>':'<p class="soft">Waiting for the host to deal…</p>'):x.endButtons}</div>`;
  }
- const hand=h.map(c=>cardHTML(c,{dis:!myTurn||!!gs.pend||!canPlay(gs,c)||(gs.drawn&&c!==gs.drawn),cls:myTurn&&!gs.pend&&canPlay(gs,c)&&(!gs.drawn||c===gs.drawn)?'ok':''})).join('');
- el.innerHTML=`<div class="lc-wrap"><div class="lc-opps">${opp.map(seat).join('')}</div>${center}<p class="log">${x.log}</p>
-  <div class="lc-bar">${bar}</div>${my>=0?`<div class="lc-hand${myTurn?' turn':''}">${hand}</div><p class="soft mine">${x.esc(N[my])}${my===gs.cur&&gs.phase==='play'?' · your turn':''} · ${h.length} card${h.length===1?'':'s'}${gs.tgt?' · '+gs.sc[my]+' pts':''}</p>`:''}${end}</div>`;
+ const idx=h.map((c,i)=>i);if(sorted)idx.sort((a,b)=>(h[a][0]===h[b][0]?0:'rygbk'.indexOf(h[a][0])-'rygbk'.indexOf(h[b][0]))||ORDERV.indexOf(h[a][1])-ORDERV.indexOf(h[b][1]));
+ const selV=sel.length?h[sel[0]][1]:null;
+ const hand=idx.map(i=>{const c=h[i],si=sel.indexOf(i);
+  const can=sel.length?(si>=0||(R.combo&&c[0]!=='k'&&c[1]===selV)):firstOk(gs,my,c);
+  return cardHTML(c,{i,dis:!can||!!ask,cls:(si>=0?'sel':can?'ok':'')+(si>=0&&sel.length>1?' n'+(si+1):'')})}).join('');
+ const rulesOn=Object.keys(RULES0).filter(k=>R[k]).map(k=>({stack:'Stacking',combo:'Combos',jump:'Jump-in',sz:'7-0',dtm:'Draw to match'})[k]);
+ el.innerHTML=`<div class="lc-wrap"><div class="lc-opps">${opp.filter(i=>i!==my).map(chip).join('')}</div>${center}
+  <p class="log">${x.log}</p>${rulesOn.length?`<p class="lc-rules">${rulesOn.join(' · ')}</p>`:''}
+  ${my>=0?`<div class="lc-tray${myTurn?' turn':''}"><div class="lc-bar">${bar}</div><div class="lc-hand">${hand}</div>
+   <div class="lc-me"><b>${myTurn?'Your turn':x.esc(N[my])}</b><span>${h.length} card${h.length===1?'':'s'}${gs.tgt?' · '+gs.sc[my]+' pts':''}</span><button class="lnk" data-a="sort">${sorted?'Sorted':'Sort'}</button></div></div>`:`<div class="lc-bar">${bar}</div>`}
+  ${end}</div>`;
+ const send=a=>{x.send(a);sel=[];ask=null;arm=false};
+ const finish=()=>{const cs=sel.map(i=>h[i]);const lastC=cs[cs.length-1];
+  if(lastC[0]==='k'&&!(ask&&ask.col)){ask={t:'col'};render(el,gs,x);return}
+  if(R.sz&&cs[0][1]==='7'&&h.length>cs.length&&!(ask&&ask.to!=null)){ask=Object.assign(ask||{},{t:'to'});render(el,gs,x);return}
+  send({t:'play',cs,col:ask&&ask.col,to:ask&&ask.to,call:arm})};
  el.onclick=e=>{
   const b=e.target.closest('button');if(!b||b.disabled)return;
-  if(b.dataset.c&&b.closest('.lc-hand')){const c=b.dataset.c;if(c[0]==='k'){wildFor=c;render(el,gs,x);return}x.send({t:'play',c,call:arm});arm=false;return}
-  if(b.dataset.wild){x.send({t:'play',c:wildFor,col:b.dataset.wild,call:arm});wildFor='';arm=false;return}
-  if(b.dataset.col){x.send({t:'color',c:b.dataset.col});return}
+  if(b.dataset.i!=null&&b.closest('.lc-hand')){const i=+b.dataset.i,c=h[i];
+   const si=sel.indexOf(i);
+   if(si>=0){sel.splice(si,1);render(el,gs,x);return}
+   if(sel.length){sel.push(i);render(el,gs,x);return}
+   const more=R.combo&&c[0]!=='k'&&h.some((d,j)=>j!==i&&d[1]===c[1]&&d[0]!=='k');
+   sel=[i];if(more){render(el,gs,x);return}finish();return}
+  if(b.dataset.wild){ask={t:'col',col:b.dataset.wild};finish();return}
+  if(b.dataset.to!=null){ask=Object.assign(ask||{},{t:'to',to:+b.dataset.to});finish();return}
+  if(b.dataset.col){send({t:'color',c:b.dataset.col});return}
   const a=b.dataset.a;if(!a)return;
   if(a==='arm'){arm=!arm;render(el,gs,x);return}
-  if(a==='nowild'){wildFor='';render(el,gs,x);return}
-  x.send({t:a});
+  if(a==='sort'){sorted=!sorted;render(el,gs,x);return}
+  if(a==='cancel'){ask=null;sel=[];render(el,gs,x);return}
+  if(a==='clear'){sel=[];render(el,gs,x);return}
+  if(a==='go'){finish();return}
+  send({t:a});
  };
- const d=el.querySelector('#lcDraw');if(d)d.onclick=e=>{e.stopPropagation();x.send({t:'draw'})};
+ const d=el.querySelector('#lcDraw');if(d)d.onclick=e=>{e.stopPropagation();send({t:pend&&pend.t==='stack'?'accept':'draw'})};
 }
 
-const RULES=`<p>Get rid of all your cards. On your turn, play one card that matches the top card by <b>colour</b>, <b>number</b> or <b>symbol</b>, or play a Wild. If you can't (or don't want to), draw one card: if it can be played you may play it straight away, otherwise your turn ends.</p>
+const RULES=`<p>Get rid of all your cards. On your turn, play a card that matches the top card by <b>colour</b>, <b>number</b> or <b>symbol</b>, or play a Wild. If you can't (or don't want to), draw one card: if it can be played you may play it straight away, otherwise your turn ends.</p>
 <ul><li><b>Skip</b>: the next player misses their turn.</li><li><b>Reverse</b>: play changes direction (with 2 players it works as a Skip).</li><li><b>Draw Two</b>: the next player draws 2 and misses their turn.</li><li><b>Wild</b>: you choose the colour in play.</li><li><b>Wild Draw Four</b>: you choose the colour and the next player draws 4 and misses their turn. You may only play it when you have no card of the colour in play. The next player can challenge: if you had one, you draw 4 instead; if you didn't, they draw 6.</li></ul>
-<p><b>Last card:</b> when you play your second-to-last card, call <b>Last card</b>. If you forget and someone catches you before the next player begins their turn, you draw 2. No stacking of draw cards.</p>
-<p><b>Scoring:</b> the first player out of cards scores the cards left in everyone else's hand: number cards face value, Skip, Reverse and Draw Two 20, Wilds 50. First to the target score wins.</p>`;
+<p><b>Last card:</b> when you play your second-to-last card, call <b>Last card</b>. If you forget and someone catches you before the next player begins their turn, you draw 2.</p>
+<p><b>Scoring:</b> the first player out of cards scores the cards left in everyone else's hand: number cards face value, Skip, Reverse and Draw Two 20, Wilds 50. First to the target score wins.</p>
+<p><b>House rules</b> (switch them on when you set up the table, or pick <b>Party rules</b> for all of them):</p>
+<ul><li><b>Combos</b>: play several cards with the same number or symbol at once, any colours. The first must match; the last one sets the colour. Two Skips skip two players, two Draw Twos make the next player draw 4.</li>
+<li><b>Stacking</b>: answer a Draw Two with a Draw Two or Wild Draw Four, and a Wild Draw Four with another, to pass the growing pile on. The player who can't stack picks it all up. (No Wild Draw Four challenge with stacking.)</li>
+<li><b>Jump-in</b>: holding the exact same card as the top card (same colour and number)? Play it at any time, even out of turn; play continues from you.</li>
+<li><b>7-0</b>: play a 7 and swap hands with a player of your choice; play a 0 and everyone passes their hand to the next player.</li>
+<li><b>Draw to match</b>: when you draw, keep drawing until you get a card you can play.</li></ul>`;
 
 (window.GAMES=window.GAMES||{}).cards={id:'cards',name:'Last Card',min:2,max:8,bots:true,hidden:true,
  line:'Match colours and numbers, then shout Last card',
- opts:[{k:'tgt',label:'Play to',type:'select',def:500,choices:[[500,'500 points'],[250,'250 points'],[0,'One round']]}],
- setup,act,recover,turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{canPlay,cards,fullDeck,pts}};
+ opts:[{k:'tgt',label:'Play to',type:'select',def:500,choices:[[500,'500 points'],[250,'250 points'],[0,'One round']]},
+  {k:'combo',label:'Combos: play same numbers together',type:'bool',def:false},{k:'stack',label:'Stacking +2 and +4',type:'bool',def:false},
+  {k:'jump',label:'Jump-in with an identical card',type:'bool',def:false},{k:'sz',label:'7 swaps hands, 0 passes hands',type:'bool',def:false},
+  {k:'dtm',label:'Draw until you can play',type:'bool',def:false}],
+ presets:[['Classic rules',{combo:false,stack:false,jump:false,sz:false,dtm:false}],['Party rules',{combo:true,stack:true,jump:true,sz:true,dtm:false}]],
+ setup,act,recover,turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{canPlay,cards,fullDeck,pts,firstOk}};
 })();

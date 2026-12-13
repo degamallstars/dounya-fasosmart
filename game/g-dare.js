@@ -1,4 +1,4 @@
-/* Truth or Dare for 2 to 12 players, with categories and an optional drinking rule. */
+/* Truth or Dare for 2 to 12 players: soft to extreme categories, an optional drinking rule, twist cards and spin the bottle. */
 (()=>{
 const C={
  ice:{name:'Icebreaker',sips:1,t:[
@@ -37,7 +37,7 @@ const C={
 'Change your profile picture to one the group picks for one hour.','Text your crush or partner a compliment the group writes.','Let the group read your most recent group chat for 30 seconds.',
 'Do your best impression of how someone here texts.','Write a short, funny review of the person to your right as if they were a restaurant.','Send "we need to talk" to a friend, then explain it is a game.',
 'Let someone send one emoji of their choice to anyone in your contacts.','Show your screen time for today.']},
- spicy:{name:'Spicy (18+)',sips:3,adult:true,t:[
+ flirty:{name:'Flirty 18+',sips:2,adult:true,t:[
 'What is your biggest turn-on?','What is the most adventurous place you have ever been intimate?','Have you ever had a dream about someone in this room?','What is a fantasy you have never told anyone?',
 'What is the first thing you notice about someone you are attracted to?','Who here would you most like to kiss?','What is the most daring thing you have done in the bedroom?','Have you ever sent a risky photo? Did you regret it?',
 'What is your biggest turn-off?','How old were you when you had your first kiss, and how did it go?','Have you ever been caught in an intimate moment?','What is the longest you have gone without sex?',
@@ -59,73 +59,147 @@ const C={
 'Try to lick your elbow for 10 seconds.','Let the person to your left style your hair however they like.','Do 15 seconds of your most dramatic crying.','Speak in slow motion until your next turn.',
 'Call a takeaway or shop and ask if they sell something ridiculous the group chooses, then hang up politely.','Let the group give you a new name that everyone must use until your next turn.','Hop on one foot until your next turn starts.',
 'Put an ice cube (or something cold) down your shirt.','Do a dramatic reading of the terms and conditions of any app for 30 seconds.','Have a 30-second conversation with your shoe.','Swap one item of clothing with the person to your right.',
-'Pretend you are a cat until someone gives you a treat or a scratch.']}
+'Pretend you are a cat until someone gives you a treat or a scratch.']},
+ party:{name:'Party (drinks)',sips:2,drinks:true,t:[
+'Take a sip for every person you have kissed this year, then say who the last one was.','What is the drunkest you have ever been, and what happened?','Have you ever texted an ex while drunk? What did you say?',
+'Have you ever woken up somewhere with no idea how you got there?','Who here is most likely to get kicked out of a bar tonight?','Have you ever kissed a stranger at a party?',
+'What is the most embarrassing thing you have done drunk?','Tell us about your worst night out in 30 seconds.','Who here would you pick as your drinking partner on holiday?',
+'Have you ever been sick in public after drinking?','What is your most shameful drunk food order?','Have you ever lied about how much you drank? To who?','What drink have you sworn never to touch again, and why?',
+'Who here do you think has the best party story? Make them tell it, or drink.'],
+ d:['Everyone who has ever kissed someone in this room drinks.','Waterfall: everyone starts drinking with you, and nobody may stop until the person before them stops.','Take a sip without using your hands.',
+'Make a toast to the player on your left; everyone drinks to it.','Pick a drinking buddy: until your next turn, whenever you drink they drink too.','Everyone with a crush right now drinks.',
+'Never have I ever: say one. Everyone who has done it drinks.','Name a category (drinks, cars, rappers…). Going round, the first player who can\'t name one drinks.','Finish your drink, or do the next dare twice.',
+'Last person to touch their nose drinks.','Mix a drink for the player on your right from what is on the table; they must taste it.','Everyone who is single drinks; everyone who is taken drinks twice.',
+'Thumb master: until your next turn, when you put your thumb on the table, the last player to copy you drinks.','Speak in a fake accent until your next turn; every slip is a sip.',
+'Rhyme time: say a word; going round, each player rhymes it. The first to fail drinks.','Link arms with a player of your choice and drink together.']},
+ hot:{name:'Hot 18+',sips:3,adult:true,t:[
+'What is your favourite position, and why?','What is the most times you have had sex in one day?','Have you ever had sex somewhere you could have been caught? Where?','What is the kinkiest thing you have ever done?',
+'Have you ever been tied up, or tied someone up?','What is your go-to move to get someone into bed?','Have you ever hooked up with someone without knowing their name?','Morning, afternoon or night: when do you like it best?',
+'What have you done in bed that you would never tell your family?','How many people have you sent nudes to?','What is the most embarrassing thing that has happened to you during sex?','Lights on or lights off, and why?',
+'Who here do you think is the best kisser, and what makes you think so?','What is the wildest place you have had a quickie?','Which fantasy would you act out tonight if you could?','Have you ever role-played in bed? As who?',
+'Rate your last time from 1 to 10, and explain the score.','Have you ever been walked in on? What happened next?','What is the biggest age gap you have had with a partner?','What part of your body do you most like being kissed?',
+'Have you ever hooked up with two different people in the same week?','What is the sexiest thing someone has ever said to you?'],
+ d:['Give a 30-second lap dance to a player who agrees.','Kiss the player of your choice for 5 seconds, if they agree.','Take off one item of clothing (jewellery and socks don\'t count).','Demonstrate your favourite position using a pillow.',
+'Whisper your dirtiest thought to the player on your right.','Do a body shot off a player who agrees (water or juice works too).','Moan as convincingly as you can for 10 seconds.','Sit on the lap of the player to your right until your next turn, if they agree.',
+'Kiss the neck of a player who agrees.','Show the group the flirtiest message conversation on your phone (names can be hidden).','Spend 60 seconds alone in another room with a player the group picks, if you both agree.',
+'Blindfold yourself and guess who is kissing your cheek.','Describe out loud what you would do on a perfect night with your celebrity crush.','Give the player of your choice a slow kiss on the hand, wrist and arm, if they agree.',
+'Swap one item of clothing with a player of your choice until the end of the round.','Let the group pick a player for you to flirt with, full effort, for 30 seconds.','Bite your lip and stare at the player of your choice until they look away or laugh.',
+'Send a spicy text to your partner or crush, worded by the group.']},
+ xxx:{name:'Extreme 18+',sips:4,adult:true,t:[
+'Describe the best sex you have ever had.','Have you ever had a threesome? Would you?','How many people have you slept with?','What is your biggest kink that nobody here knows about?',
+'Have you ever slept with a friend\'s ex?','Have you ever filmed yourself during sex?','What is the most adventurous toy you have used?','When did you last fake it, and why?',
+'Which player here would you most like to see naked?','Have you ever had sex with someone the same day you met them?','What is the dirtiest message you have ever sent?','Who was your worst time in bed, and what went wrong?',
+'Have you ever been in an open relationship or swapped partners?','What is one thing you have always wanted to try in bed but haven\'t?','What is the riskiest place you have had sex, with a real chance of getting caught?','What turns you on that you are a bit embarrassed about?',
+'Have you ever had a sex dream about someone here? Describe it.','How long was your longest session?','What is your number one rule in bed?','Have you ever hooked up with someone at work? How far did it go?',
+'What is the most people you have kissed in one night?','If you had to sleep with one player here, who would it be?'],
+ d:['Take off two items of clothing.','Let the player to your left take off one item of your clothing, if you both agree.','Make out with a player of your choice for 15 seconds, if they agree.','Stay in your underwear until your next turn, or take the pass penalty.',
+'Let the group choose a player to give you a 30-second lap dance, if they agree.','Kiss a player who agrees wherever they point to (above the underwear line).','Recreate your favourite position with a willing player, fully clothed, for 10 seconds.',
+'Spend 2 minutes alone in another room with a player the group chooses, if you both agree.','Let the player on your right blindfold you and kiss you somewhere, if you both agree.','Strip one item of clothing as a tease, to music the group picks.',
+'Show the group the last spicy photo you took, or take the pass penalty.','Lick a drop of drink, cream or chocolate off a willing player\'s neck or collarbone.','Describe in detail what you would do to a player of your choice if you were alone together.',
+'Everyone votes on a player you must kiss; they choose cheek or lips.','Fake an orgasm as convincingly as you can for 10 seconds.','Swap tops with a player of your choice for the rest of the game.',
+'Give a player of your choice a sensual massage for 60 seconds, where they say.','Let the group read your last 10 messages with your partner or crush.']}
 };
-const KEYS=Object.keys(C);
+const KEYS=Object.keys(C),ADULT=KEYS.filter(k=>C[k].adult);
 const rng=seed=>()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
 const order=(seed,len)=>{const r=rng(seed),a=[...Array(len).keys()];for(let i=len-1;i>0;i--){const j=r()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const hashS=s=>{let h=0;for(const ch of s)h=Math.imul(h^ch.charCodeAt(0),16777619);return h};
+const TW={double:['Double or nothing','Do it for +2. Passing costs double.'],potato:['Hot potato','You may hand this card to another player instead. They can\'t pass it back.'],group:['Everyone plays','Everyone does this one too. Whoever refuses takes the pass penalty.']};
+const TWK=Object.keys(TW);
 
 function setup(n,o){
- let cats=(o&&Array.isArray(o.cats)?o.cats:['ice','deep','social']).filter(k=>C[k]);if(!cats.length)cats=['ice'];
- return{gs:{n,cats,drinks:!!(o&&o.drinks),cur:0,card:null,pt:Array(n).fill(0),sip:Array(n).fill(0),skp:Array(n).fill(0),ptr:{},seed:Math.random()*1e9|0,turns:0,phase:'pick'},priv:{},log:'@0 goes first: truth or dare?'};
+ o=o||{};const drinks=!!o.drinks;
+ let cats=(Array.isArray(o.cats)?o.cats:['ice','deep','social']).filter(k=>C[k]&&(drinks||!C[k].drinks));if(!cats.length)cats=['ice'];
+ return{gs:{n,cats,drinks,tw:o.twists!==false,spin:!!o.spin,cur:0,card:null,pt:Array(n).fill(0),sip:Array(n).fill(0),skp:Array(n).fill(0),ptr:{},seed:Math.random()*1e9|0,turns:0,sp:0,phase:'pick'},priv:{},log:'@0 goes first: truth or dare?'};
+}
+function nextUp(gs){
+ if(gs.spin&&gs.n>2){let r;do{r=Math.random()*gs.n|0}while(r===gs.cur);gs.cur=r}else gs.cur=(gs.cur+1)%gs.n;
+ gs.sp++;
 }
 function act(gs,P,s,a){
  if(a.t==='end'){gs.phase='over';return{gs,log:'Game over!'}}
  if(gs.phase==='over')return'The game is over';
- if(a.t==='skipturn'){gs.card=null;gs.phase='pick';gs.cur=(gs.cur+1)%gs.n;return{gs,log:'Turn skipped. @'+gs.cur+' is up.'}}
- if(s!==gs.cur)return'Not your turn';
+ if(a.t==='skipturn'){gs.card=null;gs.phase='pick';nextUp(gs);return{gs,log:'Turn skipped. @'+gs.cur+' is up.'}}
+ const doer=gs.card?gs.card.who:gs.cur;
+ if(s!==gs.cur&&s!==doer)return'Not your turn';
  if(a.t==='pick'){
   if(gs.phase!=='pick')return'Finish this card first';
   let y=a.y==='r'?(Math.random()<.5?'t':'d'):a.y;if(y!=='t'&&y!=='d')return'Truth or dare?';
-  let c=gs.cats.includes(a.c)?a.c:gs.cats[Math.random()*gs.cats.length|0];
+  const c=gs.cats.includes(a.c)?a.c:gs.cats[Math.random()*gs.cats.length|0];
   const key=c+y,list=C[c][y],p=gs.ptr[key]||0;gs.ptr[key]=p+1;
   const i=order(gs.seed^hashS(key),list.length)[p%list.length];
-  gs.card={c,y,i};gs.phase='card';return{gs,log:'@'+s+' picks '+(y==='t'?'Truth':'Dare')+' ('+C[c].name+').'};
+  const tw=gs.tw&&Math.random()<.2?TWK[Math.random()*TWK.length|0]:'';
+  gs.card={c,y,i,tw,who:gs.cur};gs.phase='card';
+  return{gs,log:'@'+gs.cur+' picks '+(y==='t'?'Truth':'Dare')+' ('+C[c].name+').'+(tw?' Twist: '+TW[tw][0]+'!':'')};
+ }
+ if(a.t==='give'){
+  if(gs.phase!=='card'||gs.card.tw!=='potato')return'This card can\'t be handed on';
+  if(!(a.to>=0&&a.to<gs.n)||a.to===gs.card.who)return'Pick another player';
+  const from=gs.card.who;gs.card.who=a.to;gs.card.tw='given';return{gs,log:'@'+from+' hands the card to @'+a.to+'!'};
  }
  if(a.t==='done'||a.t==='skip'){
   if(gs.phase!=='card')return'Pick truth or dare first';
-  const c=gs.card.c;let log;
-  if(a.t==='done'){gs.pt[s]++;log='@'+s+' did it! +1'}
-  else{gs.skp[s]++;if(gs.drinks){gs.sip[s]+=C[c].sips;log='@'+s+' passes and drinks '+C[c].sips+' sip'+(C[c].sips>1?'s':'')+'.'}else{gs.pt[s]--;log='@'+s+' passes. −1'}}
-  gs.card=null;gs.phase='pick';gs.cur=(s+1)%gs.n;gs.turns++;return{gs,log:log+' @'+gs.cur+' is up next.'};
+  const c=gs.card.c,d=gs.card.who,m=gs.card.tw==='double'?2:1;let log;
+  if(a.t==='done'){gs.pt[d]+=m;log='@'+d+' did it! +'+m}
+  else{gs.skp[d]++;if(gs.drinks){const n=C[c].sips*m;gs.sip[d]+=n;log='@'+d+' passes and drinks '+n+' sip'+(n>1?'s':'')+'.'}else{gs.pt[d]-=m;log='@'+d+' passes. −'+m}}
+  gs.card=null;gs.phase='pick';gs.turns++;nextUp(gs);return{gs,log:log+' @'+gs.cur+' is up next.'};
  }
  return'Unknown move';
 }
-const turn=gs=>gs.phase==='over'?-1:gs.cur;
+const turn=gs=>gs.phase==='over'?-1:gs.card?gs.card.who:gs.cur;
+let pickCat='',ang=0,lastSp=-1,timerEnd=0,timerI=0;
 function render(el,gs,x){
- const my=x.my,N=x.names,mine=my===gs.cur&&gs.phase!=='over';
+ const my=x.my,N=x.names,doer=gs.card?gs.card.who:gs.cur,mine=my>=0&&(my===doer||(my===gs.cur&&!gs.card))&&gs.phase!=='over';
  const nm=i=>x.esc(N[i]);
  let main='';
  if(gs.phase==='pick'){
-  main=`<div class="td-card td-pick"><p class="td-who">${mine?'Your turn':nm(gs.cur)+'\'s turn'}</p><h2>Truth or dare?</h2>`;
-  if(mine)main+=`<div class="td-cats" role="group" aria-label="Category"><button class="chip${!pickCat?' on':''}" data-c="">Any</button>${gs.cats.map(k=>`<button class="chip${pickCat===k?' on':''}" data-c="${k}">${C[k].name}</button>`).join('')}</div>
+  let ring='';
+  if(gs.spin){const R=42;ring=`<div class="ring">${N.map((n,i)=>{const a=i/gs.n*Math.PI*2-Math.PI/2;return`<span class="rn${i===gs.cur?' on':''}" style="left:${50+Math.cos(a)*R}%;top:${50+Math.sin(a)*R}%">${x.esc(n)}</span>`}).join('')}<svg class="bottle" viewBox="0 0 40 120" style="transform:rotate(${ang}deg)"><path d="M16 4h8v20c0 6 10 12 10 26v62a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6V50c0-14 10-20 10-26z" fill="#2f9e5b" stroke="#fff8ec" stroke-width="3"/><rect x="15" y="2" width="10" height="8" rx="2" fill="#f7c815"/><path d="M12 60h16v28H12z" fill="#fff8ec" opacity=".8"/></svg></div>`}
+  main=`<div class="td-card td-pick">${ring}<p class="td-who">${mine&&!x.local?'Your turn':nm(gs.cur)+'\'s turn'}</p><h2>Truth or dare?</h2>`;
+  if(mine)main+=`<div class="td-cats" role="group" aria-label="Category"><button class="chip${!pickCat?' on':''}" data-c="">Any</button>${gs.cats.map(k=>`<button class="chip${pickCat===k?' on':''}${C[k].adult?' adult':''}" data-c="${k}">${C[k].name}</button>`).join('')}</div>
    <div class="td-btns"><button class="btn big t" data-y="t">Truth</button><button class="btn big d" data-y="d">Dare</button></div><button class="btn ghost" data-y="r">Surprise me</button>`;
   else main+=`<p class="soft">Waiting for ${nm(gs.cur)} to choose…</p>`;
   main+='</div>';
  }else if(gs.phase==='card'){
-  const k=gs.card,cat=C[k.c],text=cat[k.y][k.i];
-  main=`<div class="td-card show ${k.y==='t'?'is-t':'is-d'} cat-${k.c}"><p class="td-who">${nm(gs.cur)}</p><p class="td-type">${k.y==='t'?'Truth':'Dare'} · ${cat.name}</p><h2>${x.esc(text)}</h2>
-  ${mine?`<div class="td-btns"><button class="btn acc big" data-a="done">${k.y==='t'?'Answered':'Done it'}</button><button class="btn big" data-a="skip">${gs.drinks?'Pass: drink '+cat.sips+' sip'+(cat.sips>1?'s':''):'Pass (−1 point)'}</button></div>`:`<p class="soft">${gs.drinks?'If '+nm(gs.cur)+' passes, they drink '+cat.sips+'.':'Everyone watches…'}</p>`}
-  ${cat.adult?'<p class="td-note">Anyone can say no to a card that involves them, no explanation needed.</p>':''}</div>`;
+  const k=gs.card,cat=C[k.c],text=cat[k.y][k.i],m=k.tw==='double'?2:1;
+  const tw=TW[k.tw];
+  main=`<div class="td-card show ${k.y==='t'?'is-t':'is-d'} cat-${k.c}"><p class="td-who">${nm(k.who)}${k.who!==gs.cur?' (handed by '+nm(gs.cur)+')':''}</p><p class="td-type">${k.y==='t'?'Truth':'Dare'} · ${cat.name}</p>
+  ${tw?`<p class="td-tw"><b>${tw[0]}</b> ${tw[1]}</p>`:''}<h2>${x.esc(text)}</h2>
+  ${k.y==='d'?`<p class="td-timer"><button class="btn ghost" data-tm="30">30 s timer</button><span id="tdT"></span></p>`:''}
+  ${mine?`<div class="td-btns"><button class="btn acc big" data-a="done">${k.y==='t'?'Answered':'Done it'}${m>1?' (+2)':''}</button><button class="btn big" data-a="skip">${gs.drinks?'Pass: drink '+cat.sips*m:'Pass (−'+m+')'}</button></div>
+   ${k.tw==='potato'?`<div class="td-give"><p>Hand it to:</p>${N.map((n,i)=>i===k.who?'':`<button class="chip" data-to="${i}">${x.esc(n)}</button>`).join('')}</div>`:''}`
+   :`<p class="soft">${gs.drinks?'If '+nm(k.who)+' passes, they drink '+cat.sips*m+'.':'Everyone watches…'}</p>`}
+  ${cat.adult?'<p class="td-note">Anyone can say no to a card that involves them, no explanation needed. Pick a different player instead.</p>':''}</div>`;
  }else{
   const order=N.map((n,i)=>i).sort((a,b)=>gs.pt[b]-gs.pt[a]);
-  main=`<div class="panel"><h2>Most daring: ${nm(order[0])}</h2>${x.endButtons}</div>`;
+  main=`<div class="panel"><h2>Most daring: ${nm(order[0])}</h2>${gs.drinks?`<p>Thirstiest: ${nm(N.map((n,i)=>i).sort((a,b)=>gs.sip[b]-gs.sip[a])[0])}</p>`:''}${x.endButtons}</div>`;
  }
- const board=`<table class="sc td-sc"><tr><th>Player</th><th>Points</th>${gs.drinks?'<th>Sips</th>':''}<th>Passes</th></tr>${N.map((n,i)=>`<tr${i===gs.cur&&gs.phase!=='over'?' class="on"':''}><td>${x.esc(n)}</td><td>${gs.pt[i]}</td>${gs.drinks?`<td>${gs.sip[i]}</td>`:''}<td>${gs.skp[i]}</td></tr>`).join('')}</table>`;
- el.innerHTML=`<div class="td">${main}<p class="log">${x.log}</p>${board}${gs.drinks?'<p class="soft small">Drinking mode: 18+ and legal drinking age only. Water counts as a drink, and nobody has to drink.</p>':''}${x.isHost&&gs.phase!=='over'?`<div class="row">${!mine&&!x.local?`<button class="btn ghost" data-a="skipturn">Skip ${nm(gs.cur)}'s turn</button>`:''}<button class="btn ghost" data-a="end">End the game</button></div>`:''}</div>`;
+ const board=`<table class="sc td-sc"><tr><th>Player</th><th>Points</th>${gs.drinks?'<th>Sips</th>':''}<th>Passes</th></tr>${N.map((n,i)=>`<tr${i===doer&&gs.phase!=='over'?' class="on"':''}><td>${x.esc(n)}</td><td>${gs.pt[i]}</td>${gs.drinks?`<td>${gs.sip[i]}</td>`:''}<td>${gs.skp[i]}</td></tr>`).join('')}</table>`;
+ el.innerHTML=`<div class="td">${main}<p class="log">${x.log}</p>${board}${gs.drinks?'<p class="soft small">Drinking mode: 18+ and legal drinking age only. Water counts, and nobody has to drink.</p>':''}${x.isHost&&gs.phase!=='over'?`<div class="row">${!mine&&!x.local?`<button class="btn ghost" data-a="skipturn">Skip ${nm(doer)}'s turn</button>`:''}<button class="btn ghost" data-a="end">End the game</button></div>`:''}</div>`;
+ if(gs.spin&&gs.phase==='pick'&&gs.sp!==lastSp){
+  const target=gs.cur/gs.n*360,base=ang-((ang%360)+360)%360;let to=base+target+(lastSp<0?0:720);if(to<ang)to+=360;lastSp=gs.sp;
+  const b=el.querySelector('.bottle');ang=to;if(b)requestAnimationFrame(()=>requestAnimationFrame(()=>{b.style.transform=`rotate(${to}deg)`}));
+ }
+ const tick=()=>{const t=el.querySelector('#tdT');const left=Math.ceil((timerEnd-Date.now())/1000);if(!t||left<0){clearInterval(timerI);if(t)t.textContent='Time!';return}t.textContent=left+' s'};
+ if(timerEnd>Date.now()){clearInterval(timerI);timerI=setInterval(tick,250);tick()}
  el.onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.tm){timerEnd=Date.now()+(+b.dataset.tm)*1000;clearInterval(timerI);timerI=setInterval(tick,250);tick();return}
   if(b.dataset.c!=null){pickCat=b.dataset.c;render(el,gs,x);return}
-  if(b.dataset.y){x.send({t:'pick',y:b.dataset.y,c:pickCat||undefined});pickCat='';return}
-  if(b.dataset.a)x.send({t:b.dataset.a})};
+  if(b.dataset.y){x.send({t:'pick',y:b.dataset.y,c:pickCat||undefined});pickCat='';timerEnd=0;return}
+  if(b.dataset.to!=null){x.send({t:'give',to:+b.dataset.to});return}
+  if(b.dataset.a){timerEnd=0;x.send({t:b.dataset.a})}};
 }
-let pickCat='';
-const RULES=`<p>Take turns. On your turn choose <b>Truth</b> (answer the question honestly) or <b>Dare</b> (do the challenge), and pick a category or leave it on Any. Everyone sees the same card.</p>
-<ul><li>Answer or do it: +1 point.</li><li>Pass: −1 point, or in drinking mode take the sips shown (1 to 3 depending on the category).</li>
-<li>Categories: Icebreaker, Personal and deep, Social life, Wild, and Spicy (adults only).</li><li>Anyone can refuse a card that involves them. Play kind: the point is fun, not embarrassment.</li></ul>`;
-(window.GAMES=window.GAMES||{}).dare={id:'dare',name:'Truth or Dare',min:2,max:12,bots:false,line:'Deep questions, social secrets, spicy dares',
+const RULES=`<p>Take turns. On your turn choose <b>Truth</b> (answer honestly) or <b>Dare</b> (do the challenge), and pick a category or leave it on Any. Everyone sees the same card.</p>
+<ul><li>Answer or do it: +1 point. Pass: −1 point, or in drinking mode take the sips shown (1 to 4 depending on how hot the category is).</li>
+<li>Soft categories: Icebreaker, Personal and deep, Social life, Wild. With drinking mode: Party, full of drinking games.</li>
+<li>18+ categories, from mild to wild: <b>Flirty</b>, <b>Hot</b> and <b>Extreme</b> (stripping, kissing and very personal questions).</li>
+<li><b>Twists</b> (if on) turn up on about one card in five: <b>Double or nothing</b> (+2, or a double penalty), <b>Hot potato</b> (hand the card to someone else) and <b>Everyone plays</b>.</li>
+<li><b>Spin the bottle</b> (if on): the bottle picks who goes next instead of going round the circle.</li>
+<li>Consent first: anyone can refuse a card that involves them, no explanation needed, and nobody has to drink.</li></ul>`;
+(window.GAMES=window.GAMES||{}).dare={id:'dare',name:'Truth or Dare',min:2,max:12,bots:false,line:'From icebreakers to extreme 18+ dares',
  opts:[{k:'cats',label:'Categories',type:'multi',def:['ice','deep','social'],choices:KEYS.map(k=>[k,C[k].name])},
-  {k:'drinks',label:'Drinking mode (passing means sips)',type:'bool',def:false}],
- adultNote:'Spicy and drinking mode are for adults only (18+, and legal drinking age for drinks).',
- setup,act,recover:()=>({}),turn,bot:()=>null,render,rules:RULES,over:gs=>gs.phase==='over',_t:{C}};
+  {k:'drinks',label:'Drinking mode (passing means sips, unlocks Party)',type:'bool',def:false},
+  {k:'twists',label:'Twist cards (double or nothing, hot potato…)',type:'bool',def:true},
+  {k:'spin',label:'Spin the bottle to pick who goes next',type:'bool',def:false}],
+ presets:[['Soft',{cats:['ice','deep','social','wild']}],['Spicy 18+',{cats:['flirty','hot','wild']}],['Extreme 18+',{cats:['hot','xxx']}],['Party 18+',{cats:['party','flirty','hot','wild'],drinks:true,spin:true}]],
+ adultKeys:ADULT,setup,act,recover:()=>({}),turn,bot:()=>null,render,rules:RULES,over:gs=>gs.phase==='over',_t:{C}};
 })();

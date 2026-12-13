@@ -187,7 +187,8 @@ let arm=false,sel=[],ask=null,sorted=true,seenK=-1,ctxKey='';
 function render(el,gs,x){
  const my=x.my,N=x.names,R=gs.R||RULES0,h=my>=0?cards(gs.hands[my]):[],myTurn=my===gs.cur&&gs.phase==='play';
  const key=my+'|'+gs.cur+'|'+gs.top+'|'+gs.hands[Math.max(my,0)]+'|'+(gs.pend&&gs.pend.t)+'|'+gs.drawn;
- if(key!==ctxKey){ctxKey=key;sel=sel.filter(i=>i<h.length&&firstOk(gs,my,h[sel[0]]));if(!sel.length)ask=null}
+ if(key!==ctxKey){ctxKey=key;sel=[];ask=null}
+ sel=sel.filter(i=>i>=0&&i<h.length);if(!sel.length)ask=null;
  if(h.length!==2)arm=false;
  const nm=i=>x.esc(N[i]);
  /* opponents in seating order after me */
@@ -234,8 +235,8 @@ function render(el,gs,x){
   ${my>=0?`<div class="lc-tray${myTurn?' turn':''}"><div class="lc-bar">${bar}</div><div class="lc-hand">${hand}</div>
    <div class="lc-me"><b>${myTurn?'Your turn':x.esc(N[my])}</b><span>${h.length} card${h.length===1?'':'s'}${gs.tgt?' · '+gs.sc[my]+' pts':''}</span><button class="lnk" data-a="sort">${sorted?'Sorted':'Sort'}</button></div></div>`:`<div class="lc-bar">${bar}</div>`}
   ${end}</div>`;
- const send=a=>{x.send(a);sel=[];ask=null;arm=false};
- const finish=()=>{const cs=sel.map(i=>h[i]);const lastC=cs[cs.length-1];
+ const send=a=>{sel=[];ask=null;arm=false;x.send(a)};
+ const finish=()=>{const cs=sel.map(i=>h[i]).filter(Boolean);if(!cs.length){sel=[];ask=null;render(el,gs,x);return}const lastC=cs[cs.length-1];
   if(lastC[0]==='k'&&!(ask&&ask.col)){ask={t:'col'};render(el,gs,x);return}
   if(R.sz&&cs[0][1]==='7'&&h.length>cs.length&&!(ask&&ask.to!=null)){ask=Object.assign(ask||{},{t:'to'});render(el,gs,x);return}
   send({t:'play',cs,col:ask&&ask.col,to:ask&&ask.to,call:arm})};

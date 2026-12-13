@@ -14,7 +14,8 @@ const rid=(n,a='abcdefghjkmnpqrstuvwxyz23456789')=>{let s='';for(let i=0;i<n;i++
 const BADCH=new RegExp('['+[[0,31],[127,159],[8203,8207],[8232,8238],[8288,8303],[65279,65279]].map(([a,b])=>String.fromCharCode(a)+'-'+String.fromCharCode(b)).join('')+']','g');
 const clean=s=>String(s||'').replace(BADCH,'').trim().slice(0,16);
 const BOTN=['Awa','Moussa','Fanta','Issa','Salif','Mariam','Ousmane','Aminata','Karim','Rokia','Yacouba','Djeneba'];
-let pid=ses.get('pid');if(!pid){pid=rid(10);ses.set('pid',pid)}
+const PID=/^[a-z][a-z0-9]{5,23}$/;
+let pid=ses.get('pid');if(!pid||!PID.test(pid)){pid='p'+rid(9);ses.set('pid',pid)}  /* ids are object keys in the shared state: they must start with a letter */
 const me={pid,name:clean(store.get('name',''))};
 const TABLE_ACTS=['start','again','lobby','kick','bot','opts','stand'];
 
@@ -43,13 +44,23 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clea
 
 /* ---------------- transport ---------------- */
 const NET={kind:'none',room:null,ok:false,lobby:null};
-function roomChan(r){
- let fn=()=>{};const un=r.onPeers(()=>fn(),()=>{});let last='';
- return{set(p){const s=JSON.stringify(p);if(s===last)return;last=s;r.presence(p).catch(()=>{})},
-  peers:()=>r.peers().map(x=>({id:x.peer,me:!!x.sameTab,p:x.presence||{}})),on(f){fn=f},
-  leave(){try{un()}catch(e){}if(r.leave)r.leave().catch(()=>{})}};
+function roomChan(r,onLost){
+ /* keeps this page's whole presence object, sends it as one patch, and sends it again if the platform refused it */
+ let fn=()=>{},mine={},sent='',rt=0,dead=false;const known=new Set();
+ const un=r.onPeers(()=>fn(),e=>{dead=true;console.warn('room lost',e&&e.code);if(onLost)onLost(e)});
+ const push=()=>{clearTimeout(rt);if(dead)return;const s=JSON.stringify(mine);if(s===sent)return;sent=s;
+  const patch={};for(const k of known)patch[k]=k in mine?mine[k]:null;
+  r.presence(patch).catch(e=>{console.warn('presence refused',e&&e.code,e&&e.message);if(sent===s)sent='';if(!dead)rt=setTimeout(push,1500)})};
+ return{set(p){for(const k in p){known.add(k);if(p[k]==null)delete mine[k];else mine[k]=p[k]}push()},
+  peers:()=>r.peers().map(x=>({id:x.peer,me:!!x.sameTab,p:x.presence||{}})),on(f){fn=f},get dead(){return dead},
+  leave(){dead=true;clearTimeout(rt);try{un()}catch(e){}if(r.leave)r.leave().catch(()=>{})}};
 }
 /* the same interface between tabs of one browser, used when the page runs outside Claude */
+/* the limits the Claude room puts on a presence object, checked here too so tests between tabs catch them */
+function presenceProblem(o){const K=/^[A-Za-z_][A-Za-z0-9_-]*$/;let bad='';
+ const walk=(v,d)=>{if(bad)return;if(d>8){bad='too deep';return}if(Array.isArray(v)){v.forEach(x=>walk(x,d+1));return}
+  if(v&&typeof v==='object'){for(const k in v){if(!K.test(k)){bad='bad key '+k;return}walk(v[k],d+1)}return}if(typeof v==='string'&&v.length>1000)bad='long string'};
+ walk(o,0);if(!bad&&new TextEncoder().encode(JSON.stringify(o)).length>4096)bad='over 4 KiB';return bad}
 function bcChan(name){
  const bc=new BroadcastChannel(name),id=rid(8),others=new Map();let mine={},fn=()=>{};
  const send=x=>{try{bc.postMessage(Object.assign({id,p:mine},x))}catch(e){}};
@@ -57,7 +68,7 @@ function bcChan(name){
   const isNew=!others.has(m.id);others.set(m.id,{p:m.p||{},t:Date.now()});if(m.hello||isNew)send();fn()};
  const hb=setInterval(()=>{send();const now=Date.now();let ch=false;for(const[k,v]of others)if(now-v.t>5000){others.delete(k);ch=true}if(ch)fn()},1500);
  send({hello:1});
- return{set(p){const n=Object.assign({},mine);for(const k in p){if(p[k]==null)delete n[k];else n[k]=p[k]}if(JSON.stringify(n)===JSON.stringify(mine))return;mine=n;send();setTimeout(fn)},
+ return{set(p){const n=Object.assign({},mine);for(const k in p){if(p[k]==null)delete n[k];else n[k]=p[k]}if(JSON.stringify(n)===JSON.stringify(mine))return;const pr=presenceProblem(n);if(pr){console.error('presence would be refused: '+pr);return}mine=n;send();setTimeout(fn)},
   peers:()=>[{id,me:true,p:mine}].concat([...others].map(([k,v])=>({id:k,me:false,p:v.p}))),on(f){fn=f},
   leave(){send({bye:1});clearInterval(hb);bc.close()}};
 }
@@ -199,50 +210,75 @@ function startLocal(g,pl,opts){
  TB={local:true,isHost:true,code:'',T:freshTable(g,'local',seats,opts),priv:null,reveal:-1};
  applyAct('local',{t:'start'});show('table');commit();
 }
-async function openTable(code,o){
+function openTable(code,o){
  leaveTable(true);
- TB={local:false,isHost:!!o.host,code,T:o.host?freshTable(o.g,me.pid,[{pid:me.pid,name:me.name}],o.opts):null,priv:null,n:0,acts:[],seen:{},hostSeen:Date.now(),t0:Date.now(),ch:null};
+ TB={local:false,isHost:!!o.host,code,T:o.host?freshTable(o.g,me.pid,[{pid:me.pid,name:me.name}],o.opts):null,priv:null,n:0,acts:[],seen:{},hbs:{},hb:1,tick:0,t0:Date.now(),ch:null};
  ses.set('table',code);show('table');render();
  setTimeout(()=>{if(TB&&TB.code===code&&!TB.T)render()},10500);
- let ch=null;
- try{ch=NET.kind==='room'?roomChan(await NET.room.join('kc-'+code.toLowerCase())):NET.kind==='bc'?bcChan('kc-t-'+code):null}catch(e){ch=null}
+ connectTable(code,0);
+}
+async function connectTable(code,tries){
+ let ch=null,err=null;
+ try{ch=NET.kind==='room'?roomChan(await NET.room.join('kc-'+code.toLowerCase()),e=>roomLost(code,e)):NET.kind==='bc'?bcChan('kc-t-'+code):null}catch(e){err=e;ch=null}
  if(!TB||TB.code!==code){if(ch)ch.leave();return}
- if(!ch){toast('Could not reach the online room. Try again in a moment.');leaveTable();return}
- TB.ch=ch;ch.on(onPeers);
- ch.set(TB.isHost?{pid:me.pid,name:me.name,sit:true,st:TB.T}:{pid:me.pid,name:me.name,sit:true,hv:0});
- setLobby();onPeers();
+ if(!ch){
+  if(tries<5&&NET.kind==='room'&&!(err&&err.code==='not_permitted')){setTimeout(()=>{if(TB&&TB.code===code&&!TB.ch)connectTable(code,tries+1)},1200*(tries+1));return}
+  toast('Could not reach the online room. Try again in a moment.');leaveTable();return}
+ if(TB.ch)TB.ch.leave();
+ TB.ch=ch;ch.on(onPeers);pub();setLobby();onPeers();
+}
+function roomLost(code,e){
+ if(!TB||TB.code!==code)return;TB.ch=null;
+ if(e&&e.code==='not_permitted'){toast('This table is not available to you.');return}
+ toast('Reconnecting to the table…');setTimeout(()=>{if(TB&&TB.code===code&&!TB.ch)connectTable(code,0)},800);
+}
+/* everything this page shares at the table, as one object */
+function pub(){
+ if(!TB||!TB.ch)return;
+ TB.ch.set(TB.isHost?{pid:me.pid,name:me.name,sit:true,hb:TB.hb,st:TB.T,hv:null,acts:null}
+  :{pid:me.pid,name:me.name,sit:true,hb:TB.hb,st:null,hv:TB.T?TB.T.ver:0,acts:TB.acts.length?TB.acts:null});
+}
+/* a player counts as here while their heartbeat keeps changing; a phone that is locked keeps its old one */
+function track(ps){
+ const now=Date.now();
+ for(const x of ps){const p=x.p;if(!p||typeof p.pid!=='string')continue;
+  if(TB.hbs[p.pid]!==p.hb||TB.seen[p.pid]==null){TB.hbs[p.pid]=p.hb;TB.seen[p.pid]=now}}
 }
 function leaveTable(quiet){
  if(!TB)return;const t=TB;TB=null;clearTimeout(t.bt);
- if(t.ch){t.ch.set({st:null,acts:null,sit:false});setTimeout(()=>t.ch.leave(),300)}
+ if(t.ch){t.ch.set({st:null,acts:null,sit:false});const c=t.ch;setTimeout(()=>c.leave(),300)}
  ses.set('table',null);setLobby();
  if(!quiet)show('home');
 }
+/* which of two shared states to follow: the latest handover (ep) first, then the most moves, then the lower host id */
+const newer=(a,b)=>(a.ep||0)!==(b.ep||0)?(a.ep||0)>(b.ep||0):a.ver!==b.ver?a.ver>b.ver:a.host<b.host;
 function onPeers(){
  if(!TB||!TB.ch)return;
  const ps=TB.ch.peers(),now=Date.now();
- for(const x of ps)if(x.p&&typeof x.p.pid==='string')TB.seen[x.p.pid]=now;
+ track(ps);
  let best=null;
  for(const x of ps){const p=x.p,st=p&&p.st;
   if(!st||typeof st!=='object'||st.host!==p.pid||!Array.isArray(st.seats)||!GAMES[st.g]||typeof st.ver!=='number')continue;
-  if(!best||st.ver>best.ver||(st.ver===best.ver&&st.host<best.host))best=st}
+  if(!best||newer(st,best))best=st}
  if(TB.isHost){
-  if(best&&best.host!==me.pid&&best.ver>TB.T.ver){TB.isHost=false;TB.T=clone(best);TB.ch.set({pid:me.pid,name:me.name,sit:true,hv:best.ver,st:null});toast('Another player is hosting the table now')}
+  /* two hosts (one came back after a pause): the newer state wins, ties go to the lower id */
+  if(best&&best.host!==me.pid&&newer(best,TB.T)){TB.isHost=false;clearTimeout(TB.bt);TB.T=clone(best);TB.priv=null;pub();render();toast('Another player is hosting the table now')}
   else hostPeers(ps);
  }else if(best){
   const changed=!TB.T||TB.T.ver!==best.ver||TB.T.host!==best.host;
-  TB.T=best;TB.hostSeen=now;
+  TB.T=best;
   const ack=(best.ack||{})[me.pid]||0;if(ack>TB.n)TB.n=ack;TB.acts=TB.acts.filter(a=>a.n>ack);
-  TB.ch.set({pid:me.pid,name:me.name,sit:true,hv:best.ver,acts:TB.acts.length?TB.acts:null});
+  pub();
   if(changed)render();
  }
- renderSoon();
+ if(!TB.T||TB.T.phase==='lobby')renderSoon();
 }
 function hostPeers(ps){
  const T=TB.T,G=GAMES[T.g];let ch=false;
  for(const x of ps){const p=x.p;if(!p||typeof p.pid!=='string'||p.pid===me.pid||p.pid.length>24)continue;
+  if(!PID.test(p.pid))continue;
   let si=T.seats.findIndex(s=>s.pid===p.pid);const nm=clean(p.name)||'Player';
-  if(si<0&&T.phase==='lobby'&&p.sit&&T.seats.length<G.max){T.seats.push({pid:p.pid,name:nm});si=T.seats.length-1;log(T,'@'+si+' joined the table.');ch=true}
+  if(si<0&&T.phase==='lobby'&&p.sit&&T.seats.length<G.max&&Date.now()-(TB.seen[p.pid]||0)<9000){T.seats.push({pid:p.pid,name:nm});si=T.seats.length-1;log(T,'@'+si+' joined the table.');ch=true}
   if(si>=0&&!p.sit&&T.phase==='lobby'&&p.pid!==T.host){T.seats.splice(si,1);ch=true;continue}
   if(si>=0&&T.seats[si].name!==nm){T.seats[si].name=nm;ch=true}
   if(Array.isArray(p.acts))for(const a of p.acts.slice(-8)){if(a&&typeof a==='object'&&typeof a.n==='number'&&a.n>(T.ack[p.pid]||0)){T.ack[p.pid]=a.n;applyAct(p.pid,a);ch=true}}
@@ -270,7 +306,7 @@ function applyAct(pid,a){
 }
 function commit(){
  const T=TB.T;T.ver++;
- if(!TB.local&&TB.isHost&&TB.ch){TB.ch.set({pid:me.pid,name:me.name,sit:true,st:T});const n=JSON.stringify(T).length;if(n>3800)console.warn('table state is large',n)}
+ if(!TB.local&&TB.isHost&&TB.ch){pub();const n=JSON.stringify(T).length;if(n>3800)console.warn('table state is large',n)}
  setLobby();render();schedBots();
 }
 function send(a,as){
@@ -285,41 +321,53 @@ function send(a,as){
  if(TB.isHost){applyAct(me.pid,a);commit();return}
  if(!TB.ch)return;
  a=Object.assign({},a,{n:++TB.n});TB.acts.push(a);TB.acts=TB.acts.slice(-6);
- TB.ch.set({pid:me.pid,name:me.name,sit:true,hv:TB.T.ver,acts:TB.acts});
+ pub();
 }
 /* computer players, and stand-ins for players who dropped out mid-game */
 function schedBots(){
- if(!TB||!TB.isHost)return;clearTimeout(TB.bt);
+ if(!TB||!TB.isHost)return;clearTimeout(TB.bt);TB.bt=0;
  const T=TB.T;if(T.phase!=='play'||!T.gs)return;const G=GAMES[T.g];
  const v=T.ver;
  TB.bt=setTimeout(()=>{
-  if(!TB||TB.T!==T||T.ver!==v)return;
+  TB&&(TB.bt=0);
+  if(!TB||!TB.isHost||TB.T!==T||T.ver!==v||T.phase!=='play')return;
   const now=Date.now(),turn=G.turn(T.gs);
   const order=T.seats.map((s,i)=>i).sort((a,b)=>(b===turn)-(a===turn));
   for(const i of order){const s=T.seats[i];
    const away=!TB.local&&!s.bot&&s.pid!==me.pid&&now-(TB.seen[s.pid]||0)>20000;
-   if(!s.bot&&!(away&&i===turn&&G.bots))continue;
-   const a=G.bot(T.gs,TB.priv,i);if(!a)continue;
-   if(away)log(T,'@'+i+' seems to have left; the computer plays for them.');
-   applyAct(s.pid,a);commit();return}
+   if(!s.bot&&!(away&&i===turn&&(G.bots||G.skipAway)))continue;
+   let a=null;try{a=G.bots?G.bot(T.gs,TB.priv,i):G.skipAway}catch(e){console.error('computer player',e)}
+   if(!a)continue;
+   if(away)log(T,'@'+i+(G.bots?' seems to have left; the computer plays for them.':' seems to have left; their turn is skipped.'));
+   const before=T.gs,err=T.err;applyAct(s.pid,a);
+   if(T.gs===before&&!TABLE_ACTS.includes(a.t)){T.err=err;continue}   /* refused: let another seat try */
+   commit();return}
  },T.seats.some(s=>s.bot)?650+Math.random()*450:1500);
 }
+/* the watchdog: every second, keep the table moving */
 setInterval(()=>{
- if(!TB||TB.local||!TB.T)return;
+ if(!TB)return;
  const now=Date.now(),T=TB.T;
+ if(T&&T.ver!==TB.wv){TB.wv=T.ver;TB.wt=now}
+ if(TB.local){if(T.phase==='play'&&!TB.bt&&now-TB.wt>2500)schedBots();return}
+ if(!TB.ch)return;
+ const ps=TB.ch.peers();
+ if(++TB.tick%2===0){TB.hb=TB.hb%9999+1;pub()}
+ track(ps);
+ if(!T)return;
  if(TB.isHost){
-  if(T.phase==='lobby'){const n=T.seats.length;T.seats=T.seats.filter(s=>s.bot||s.pid===me.pid||now-(TB.seen[s.pid]||0)<9000);if(T.seats.length!==n)commit()}
-  if(T.phase==='play'&&!TB.bt)schedBots();else if(T.phase==='play'&&now-(TB.lastBot||0)>4000){TB.lastBot=now;schedBots()}
+  if(T.phase==='lobby'){const n=T.seats.length;T.seats=T.seats.filter(s=>s.bot||s.pid===me.pid||now-(TB.seen[s.pid]||0)<12000);if(T.seats.length!==n)commit()}
+  if(T.phase==='play'&&!TB.bt&&now-TB.wt>1500)schedBots();
+  hostPeers(ps);
   return}
- /* host gone? the first seated player still here, holding the latest state, takes over */
- if(!TB.ch)return;const ps=TB.ch.peers();
- if(ps.some(x=>x.p&&x.p.pid===T.host&&x.p.st)){TB.hostSeen=now;return}
- if(now-TB.hostSeen<6000)return;
- const here=new Map(ps.filter(x=>x.p&&typeof x.p.pid==='string').map(x=>[x.p.pid,x.p.pid===me.pid?T.ver:+x.p.hv||0]));
- const cand=T.seats.filter(s=>!s.bot&&here.has(s.pid)&&here.get(s.pid)>0).sort((a,b)=>here.get(b.pid)-here.get(a.pid));
+ /* host gone or frozen? the seated player still here holding the latest state takes over */
+ if(now-(TB.seen[T.host]||TB.t0)<8000)return;
+ const here=new Map(ps.filter(x=>x.p&&typeof x.p.pid==='string'&&now-(TB.seen[x.p.pid]||0)<8000).map(x=>[x.p.pid,x.p.pid===me.pid?T.ver:+x.p.hv||0]));
+ const cand=T.seats.filter(s=>!s.bot&&s.pid!==T.host&&here.has(s.pid)&&here.get(s.pid)>0).sort((a,b)=>here.get(b.pid)-here.get(a.pid)||(a.pid<b.pid?-1:1));
  if(cand.length&&cand[0].pid===me.pid){
-  TB.isHost=true;TB.T=clone(T);TB.T.host=me.pid;TB.priv=TB.T.gs?GAMES[T.g].recover(TB.T.gs):null;log(TB.T,'The host left. @'+TB.T.seats.findIndex(s=>s.pid===me.pid)+' is hosting now.');
-  TB.ch.set({acts:null,hv:null});commit();toast('You are hosting the table now')}
+  TB.isHost=true;TB.T=clone(T);TB.T.host=me.pid;TB.T.ep=(T.ep||0)+1;TB.priv=TB.T.gs?GAMES[T.g].recover(TB.T.gs):null;log(TB.T,'The host left. @'+TB.T.seats.findIndex(s=>s.pid===me.pid)+' is hosting now.');
+  const mine=TB.acts;TB.acts=[];for(const a of mine)applyAct(me.pid,a);   /* moves this player sent that the old host never applied */
+  commit();toast('You are hosting the table now')}
 },1000);
 
 /* ---------------- table view ---------------- */
@@ -376,7 +424,7 @@ function hubClick(e){
   if(a==='leave'){leaveTable();return}
   if(a==='retry'){const c=TB.code;openTable(c,{});return}
   if(a==='reveal'){TB.reveal=+b.dataset.i;render();return}
-  if(a==='copy'){const G=GAMES[TB.T.g],txt=`Join my ${G.name} table on Kono Club: open the Kono Club page and enter the code ${TB.code}`;
+  if(a==='copy'){const G=GAMES[TB.T.g],txt=`Join my ${G.name} table on Kono Club: open the Kono Club page (signed in to Claude), tap Join and enter the code ${TB.code}`;
    (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast('Invite copied'),()=>toast('Code: '+TB.code));return}
   if(a==='lobby'&&TB.local){const g=TB.T.g;leaveTable(true);openSetup(g);return}
   if(a==='kick'){send({t:'kick',i:+b.dataset.i});return}

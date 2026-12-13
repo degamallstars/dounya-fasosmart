@@ -201,5 +201,5 @@ const RULES=`<p>Take turns. On your turn choose <b>Truth</b> (answer honestly) o
   {k:'twists',label:'Twist cards (double or nothing, hot potato…)',type:'bool',def:true},
   {k:'spin',label:'Spin the bottle to pick who goes next',type:'bool',def:false}],
  presets:[['Soft',{cats:['ice','deep','social','wild']}],['Spicy 18+',{cats:['flirty','hot','wild']}],['Extreme 18+',{cats:['hot','xxx']}],['Party 18+',{cats:['party','flirty','hot','wild'],drinks:true,spin:true}]],
- adultKeys:ADULT,setup,act,recover:()=>({}),turn,bot:()=>null,render,rules:RULES,over:gs=>gs.phase==='over',_t:{C}};
+ adultKeys:ADULT,setup,act,recover:()=>({}),turn,bot:()=>null,skipAway:{t:'skipturn'},render,rules:RULES,over:gs=>gs.phase==='over',_t:{C}};
 })();

@@ -1,6 +1,6 @@
 // Kono offline cache. Scope: /game/
-const CACHE = 'kono-v5';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './kono.js'];
+const CACHE = 'kono-v6';
+const CORE = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './kono.js', './kono.html', './hub.js', './g-cards.js', './g-ludo.js', './g-dice.js', './g-dare.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));

@@ -1,0 +1,119 @@
+/* Five Dice: the classic 13-round dice scoring game for 1 to 6 players. */
+(()=>{
+const CATS=[['Ones','Total of 1s'],['Twos','Total of 2s'],['Threes','Total of 3s'],['Fours','Total of 4s'],['Fives','Total of 5s'],['Sixes','Total of 6s'],
+ ['Three of a kind','Total of all dice'],['Four of a kind','Total of all dice'],['Full house','25'],['Small straight','30'],['Large straight','40'],['Five of a kind','50'],['Chance','Total of all dice']];
+const sum=d=>d.reduce((a,b)=>a+b,0);
+const counts=d=>{const c=[0,0,0,0,0,0,0];for(const v of d)c[v]++;return c};
+const run=d=>{const u=new Set(d);let best=0,cur=0;for(let v=1;v<=6;v++){cur=u.has(v)?cur+1:0;best=Math.max(best,cur)}return best};
+/* score of dice d in category k for sheet sc; joker: five of a kind with its box already filled */
+function value(d,k,sc){
+ const c=counts(d),mx=Math.max(...c),five=mx===5,joker=five&&sc[11]!=null;
+ if(k<6)return c[k+1]*(k+1);
+ switch(k){case 6:return mx>=3?sum(d):0;case 7:return mx>=4?sum(d):0;
+  case 8:return joker||(c.includes(3)&&c.includes(2))?25:0;case 9:return joker||run(d)>=4?30:0;case 10:return joker||run(d)>=5?40:0;
+  case 11:return five?50:0;case 12:return sum(d)}
+}
+/* which boxes may be used: under the joker rule the matching upper box first, then any lower box, then any upper box */
+function allowed(d,sc){
+ const open=sc.map((v,i)=>v==null?i:-1).filter(i=>i>=0),c=counts(d),five=Math.max(...c)===5;
+ if(!five||sc[11]==null)return open;
+ const face=d[0]-1;if(sc[face]==null)return[face];
+ const low=open.filter(i=>i>=6);return low.length?low:open;
+}
+const upper=sc=>sc.slice(0,6).reduce((a,v)=>a+(v||0),0);
+const total=(sc,yb)=>sc.reduce((a,v)=>a+(v||0),0)+(upper(sc)>=63?35:0)+yb*100;
+
+function setup(n){return{gs:{n,sc:Array.from({length:n},()=>Array(13).fill(null)),yb:Array(n).fill(0),cur:0,dice:[1,2,3,4,5],held:[0,0,0,0,0],rolls:0,round:1,phase:'play',k:0},priv:{},log:'@0 starts. Up to three rolls a turn.'}}
+function act(gs,P,s,a){
+ if(gs.phase!=='play')return'The game is over';
+ if(s!==gs.cur)return'Not your turn';
+ if(a.t==='roll'){
+  if(gs.rolls>=3)return'No rolls left: pick a box';
+  const keep=gs.rolls&&Array.isArray(a.keep)?a.keep.map(v=>v?1:0).slice(0,5):[0,0,0,0,0];
+  gs.dice=gs.dice.map((v,i)=>keep[i]?v:1+(Math.random()*6|0));gs.held=keep;gs.rolls++;gs.k++;
+  return{gs,log:'@'+s+' rolls'+(gs.rolls>1?' again':'')+'.'+(Math.max(...counts(gs.dice))===5?' Five of a kind!':'')};
+ }
+ if(a.t==='score'){
+  if(!gs.rolls)return'Roll first';
+  const k=a.k,sc=gs.sc[s];
+  if(!(k>=0&&k<13)||sc[k]!=null)return'That box is already used';
+  if(!allowed(gs.dice,sc).includes(k))return'Five of a kind again: the joker rule says which box to use';
+  const five=Math.max(...counts(gs.dice))===5;let log='';
+  if(five&&sc[11]===50){gs.yb[s]++;log=' Bonus 100!'}
+  const v=value(gs.dice,k,sc);sc[k]=v;
+  log='@'+s+' scores '+v+' in '+CATS[k][0]+'.'+log;
+  gs.rolls=0;gs.held=[0,0,0,0,0];
+  gs.cur=(s+1)%gs.n;if(gs.cur===0)gs.round++;
+  if(gs.round>13){gs.phase='over';gs.round=13}
+  return{gs,log};
+ }
+ return'Unknown move';
+}
+const turn=gs=>gs.phase==='play'?gs.cur:-1;
+function bot(gs,P,s){
+ if(gs.phase!=='play'||s!==gs.cur)return null;
+ const sc=gs.sc[s],d=gs.dice;
+ if(!gs.rolls)return{t:'roll'};
+ const ok=allowed(d,sc);
+ const want=k=>{const v=value(d,k,sc);let w=v;
+  if(k<6)w=v-(k+1)*3+(v>=(k+1)*3?4:0);
+  else if(k===6||k===7)w=v-(k===6?15:8);else if(k===12)w=v-24;else if(k===11)w=v?80:-20;else w=v?v+8:-14;
+  return w};
+ const bestK=ok.slice().sort((a,b)=>want(b)-want(a))[0];
+ const c=counts(d),mx=Math.max(...c);
+ const done=(sc[11]==null&&mx===5)||(sc[10]==null&&run(d)>=5)||(sc[8]==null&&value(d,8,sc)===25&&mx<4);
+ if(gs.rolls<3&&!done){
+  let keep=[0,0,0,0,0];
+  const r=run(d);
+  if(r>=3&&(sc[9]==null||sc[10]==null)&&mx<3){const seen=new Set();keep=d.map(v=>{if(seen.has(v))return 0;seen.add(v);return 1});
+   /* keep only the longest run */const u=[...new Set(d)].sort();let bs=[],cur=[];for(const v of u){if(cur.length&&v!==cur[cur.length-1]+1)cur=[];cur.push(v);if(cur.length>bs.length)bs=cur.slice()}
+   const used=new Set();keep=d.map(v=>bs.includes(v)&&!used.has(v)?(used.add(v),1):0)}
+  else{let face=6,b=-1;for(let v=6;v>=1;v--){const w=c[v]*10+(sc[v-1]==null?3:0)+v*.3;if(w>b){b=w;face=v}}
+   keep=d.map(v=>v===face?1:0);
+   if(c.includes(3)&&c.includes(2)&&sc[8]==null)keep=[1,1,1,1,1]}
+  if(keep.some(v=>!v))return{t:'roll',keep};
+ }
+ return{t:'score',k:bestK};
+}
+
+/* ---------- view ---------- */
+const PIPS={1:[[50,50]],2:[[28,28],[72,72]],3:[[28,28],[50,50],[72,72]],4:[[28,28],[72,28],[28,72],[72,72]],5:[[28,28],[72,28],[50,50],[28,72],[72,72]],6:[[28,24],[72,24],[28,50],[72,50],[28,76],[72,76]]};
+const dieSVG=v=>`<svg viewBox="0 0 100 100"><rect x="5" y="5" width="90" height="90" rx="20" fill="#fff8ec"/>${PIPS[v].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="9.5" fill="#3a1e10"/>`).join('')}</svg>`;
+let hold=[0,0,0,0,0],holdK=-1,lastK=-1;
+function render(el,gs,x){
+ const my=x.my,N=x.names,myTurn=my===gs.cur&&gs.phase==='play',ck=gs.cur*100+gs.round;
+ if(holdK!==ck||!gs.rolls){hold=[0,0,0,0,0];holdK=ck}
+ const rolled=gs.k!==lastK;lastK=gs.k;
+ const sc=gs.sc[gs.cur],ok=gs.rolls?allowed(gs.dice,sc):[];
+ const dice=gs.dice.map((v,i)=>`<button class="fd${hold[i]&&myTurn?' held':''}${rolled&&gs.rolls&&!gs.held[i]?' roll':''}" data-h="${i}"${!myTurn||!gs.rolls||gs.rolls>=3?' disabled':''} aria-pressed="${!!hold[i]}" aria-label="Die showing ${v}${hold[i]?', held':''}">${gs.rolls?dieSVG(v):dieSVG(v).replace('#fff8ec','#ffffff40')}</button>`).join('');
+ const head=N.map((n,s)=>`<th class="${s===gs.cur&&gs.phase==='play'?'on':''}${s===my?' me':''}">${x.esc(n)}</th>`).join('');
+ const row=(k)=>`<tr><td><b>${CATS[k][0]}</b><small>${CATS[k][1]}</small></td>${N.map((n,s)=>{const v=gs.sc[s][k];
+  if(v!=null)return`<td class="v">${v}</td>`;
+  if(s===gs.cur&&gs.rolls&&ok.includes(k)){const p=value(gs.dice,k,gs.sc[s]);return myTurn?`<td><button class="pick" data-k="${k}">${p}</button></td>`:`<td class="ghost">${p}</td>`}
+  return'<td></td>'}).join('')}</tr>`;
+ const sumRow=(label,f,cls='')=>`<tr class="sum ${cls}"><td>${label}</td>${N.map((n,s)=>`<td>${f(s)}</td>`).join('')}</tr>`;
+ const table=`<table class="fd-sheet"><thead><tr><th>Box</th>${head}</tr></thead><tbody>${[0,1,2,3,4,5].map(row).join('')}
+  ${sumRow('Upper total (63 or more earns +35)',s=>upper(gs.sc[s])+(upper(gs.sc[s])>=63?' +35':''))}${[6,7,8,9,10,11,12].map(row).join('')}
+  ${sumRow('Five of a kind bonus',s=>gs.yb[s]?'+'+gs.yb[s]*100:'')}${sumRow('Total',s=>total(gs.sc[s],gs.yb[s]),'tot')}</tbody></table>`;
+ let ctl='';
+ if(gs.phase==='play'){
+  if(myTurn)ctl=gs.rolls<3?`<button class="btn acc big" data-a="roll">${gs.rolls?'Roll again ('+(3-gs.rolls)+' left)':'Roll the dice'}</button>`:'';
+  ctl+=`<p class="hint">${myTurn?(gs.rolls?(gs.rolls<3?'Tap dice to keep them, roll again, or pick a box in the sheet.':'Pick a box in the sheet.'):'Your turn: roll!'):x.esc(N[gs.cur])+' is rolling… (round '+gs.round+' of 13)'}</p>`;
+ }
+ let end='';
+ if(gs.phase==='over'){const order=N.map((n,s)=>s).sort((a,b)=>total(gs.sc[b],gs.yb[b])-total(gs.sc[a],gs.yb[a]));
+  end=`<div class="panel"><h2>${x.esc(N[order[0]])} wins with ${total(gs.sc[order[0]],gs.yb[order[0]])}!</h2><ol class="rank">${order.map(s=>`<li>${x.esc(N[s])} <b>${total(gs.sc[s],gs.yb[s])}</b></li>`).join('')}</ol>${x.endButtons}</div>`}
+ el.innerHTML=`<div class="fdw"><div class="fd-top"><div class="fd-dice">${dice}</div><div class="fd-ctl">${ctl}<p class="log">${x.log}</p></div></div><div class="scroll">${table}</div>${end}</div>`;
+ el.onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;
+  if(b.dataset.h!=null){const i=+b.dataset.h;hold[i]=hold[i]?0:1;render(el,gs,x);return}
+  if(b.dataset.k!=null){x.send({t:'score',k:+b.dataset.k});return}
+  if(b.dataset.a==='roll')x.send({t:'roll',keep:hold})};
+}
+const RULES=`<p>Thirteen rounds. On your turn roll the five dice up to three times: after each roll, keep any dice you like and roll the rest. Then write a score in one empty box of your column. Every box is used once, so sometimes you must take a 0.</p>
+<ul><li><b>Ones to Sixes</b>: the total of that number. If these six boxes add up to 63 or more you get a <b>35 bonus</b>.</li>
+<li><b>Three / Four of a kind</b>: at least 3 or 4 dice the same, scores the total of all five dice.</li><li><b>Full house</b>: three of one number and two of another, 25.</li>
+<li><b>Small straight</b>: four in a row, 30. <b>Large straight</b>: five in a row, 40.</li><li><b>Five of a kind</b>: all five dice the same, 50. <b>Chance</b>: any dice, scores their total.</li>
+<li>Each extra five of a kind scores a <b>100 bonus</b> if your Five of a kind box holds 50. It also works as a joker: you must use the matching upper box if it's free, otherwise any lower box at full value (25, 30, 40), otherwise take 0 in an upper box.</li></ul><p>Highest total after 13 rounds wins.</p>`;
+(window.GAMES=window.GAMES||{}).dice={id:'dice',name:'Five Dice',min:1,max:6,bots:true,line:'Roll, keep, roll again: fill 13 boxes for the best score',
+ opts:[],setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{value,allowed,total}};
+})();

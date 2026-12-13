@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Kono: Sahel flight</title>
+<meta name="claude:search" content="Kono is a one-tap 2D browser arcade game: tap, click or press Space to flap a village weaver bird through gaps between mud-brick towers over a painted Sahel savanna. The run grows harder from dawn through a dusty harmattan to a starry night, with medals and unlockable birds; similar to classic flappy-style endless tappers.">
+<meta name="theme-color" content="#4a2316">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kono">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#4a2316;--bg2:#36180e;--ink:#fbe9cf;--soft:#e8c9a4;--acc:#f7c815;--accd:#b98a00;--card:#fff6e6;--cardink:#3a1e10}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 90% at 70% 10%,#6b3420 0,var(--bg) 45%,var(--bg2) 100%);color:var(--ink);font:16px/1.5 "Baloo 2",system-ui,sans-serif;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:48px;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+aside{display:none;width:300px}
+aside h1{font-size:52px;line-height:1.05;margin:0 0 8px;color:var(--acc);font-weight:800}
+aside p{margin:0 0 18px;color:var(--soft)}
+aside h2{font-size:18px;margin:0 0 8px;font-weight:700}
+kbd{background:#ffffff1f;border-radius:6px;padding:0 6px;font:inherit}
+#ladder{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#ladder li{display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:center;padding:6px 10px;border-radius:12px;background:#ffffff0d;color:var(--soft);transition:background .3s,color .3s}
+#ladder li b{font-size:18px;color:var(--ink);text-align:right}
+#ladder li small{display:block;font-size:13px;line-height:1.3;opacity:.85}
+#ladder li.seen{background:#ffffff17}
+#ladder li.now{background:var(--acc);color:var(--cardink)}
+#ladder li.now b{color:var(--cardink)}
+.stage{position:relative;width:100vw;height:100dvh;container-type:size;overflow:hidden;touch-action:none;background:#e9b98a}
+@media(min-width:900px) and (min-height:560px){
+ aside{display:block}
+ .stage{height:auto;aspect-ratio:420/740;width:calc(min(92dvh,900px)*420/740);border-radius:28px;box-shadow:0 0 0 8px #2a120a,0 0 0 10px #8a4a2a,0 30px 60px #0008}
+}
+canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(130% 95% at 50% 45%,#0000 55%,#1a0a0459 100%)}
+#flash{position:absolute;inset:0;pointer-events:none;background:#fff;opacity:0}
+.hud{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 2.2cqh);display:grid;justify-items:center;gap:.6cqh;pointer-events:none;transition:opacity .3s}
+.hud[hidden]{display:grid;opacity:0}
+#score{font:800 11cqh/1 "Baloo 2",system-ui,sans-serif;color:#fff;-webkit-text-stroke:1.1cqh #3a1a0c;paint-order:stroke fill;text-shadow:0 .7cqh 0 #3a1a0c,0 1.4cqh 2cqh #0005}
+#prog{display:flex;align-items:center;gap:1.6cqw;padding:.5cqh 2.6cqw .5cqh 3cqw;border-radius:9cqh;background:#2a120acc;color:#fff;font:700 max(12px,1.8cqh)/1 "Baloo 2",system-ui,sans-serif}
+#prog i{display:block;width:20cqw;height:.9cqh;min-height:5px;border-radius:2cqh;background:#ffffff30;overflow:hidden}
+#prog em{display:block;height:100%;width:0;background:var(--acc);border-radius:inherit;transition:width .25s}
+#banner{position:absolute;left:0;right:0;top:30cqh;text-align:center;pointer-events:none;color:#fff;opacity:0}
+#banner small{display:block;font:700 max(14px,2.8cqh)/1 "Baloo 2",system-ui,sans-serif;letter-spacing:.04em;color:var(--acc);text-shadow:0 2px 6px #000a}
+#banner b{display:block;font:800 8cqh/1.05 "Baloo 2",system-ui,sans-serif;-webkit-text-stroke:.8cqh #3a1a0c;paint-order:stroke fill;text-shadow:0 .6cqh 0 #3a1a0c}
+#ready{position:absolute;inset:0;pointer-events:none;display:grid;align-content:center;justify-items:center;gap:1cqh;padding-top:30cqh}
+#ready[hidden]{display:none}
+#ready b{font:800 6.5cqh/1 "Baloo 2",system-ui,sans-serif;color:#fff;-webkit-text-stroke:.7cqh #3a1a0c;paint-order:stroke fill;text-shadow:0 .5cqh 0 #3a1a0c}
+#ready span{width:7cqh;height:7cqh;border-radius:50%;background:#fff;box-shadow:0 0 0 0 #fff8;animation:tap 1.1s ease-out infinite}
+#ready p{margin:0;font:700 max(14px,2.6cqh)/1 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:0 2px 6px #000a}
+@keyframes tap{0%{transform:scale(.8);box-shadow:0 0 0 0 #fffa}70%{transform:scale(1);box-shadow:0 0 0 3cqh #fff0}100%{transform:scale(.8)}}
+.panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.2cqh;padding:6cqw;text-align:center;background:linear-gradient(#20100a00 0,#20100a40 45%,#20100aa0 100%)}
+#menu{justify-content:flex-end;padding-bottom:6cqh;background:linear-gradient(#20100a00 0,#20100a00 40%,#20100aa6 100%)}
+.panel[hidden]{display:none}
+.panel h1{font-size:13cqh;line-height:.9;margin:0;color:var(--acc);font-weight:800;text-shadow:0 .6cqh 0 #7a3a12,0 1cqh 2cqh #0006;letter-spacing:.02em}
+.panel h2{font-size:7cqh;line-height:1;margin:0;color:#fff;font-weight:800;text-shadow:0 .5cqh 0 #7a3a12}
+.sub{margin:-1cqh 0 0;font-size:max(13px,2.3cqh);color:#fff;text-shadow:0 2px 4px #0008;max-width:32ch}
+.hint{margin:0;font-size:max(13px,2cqh);color:#fff;opacity:.9;text-shadow:0 2px 4px #0008}
+.btn{font:800 max(16px,3cqh)/1 "Baloo 2",system-ui,sans-serif;border:0;border-radius:2cqh;padding:1.6cqh 6cqw 1.3cqh;min-height:44px;min-width:44px;background:var(--card);color:var(--cardink);box-shadow:0 .7cqh 0 #b98f6a;cursor:pointer;transition:transform .08s}
+.btn.primary{background:var(--acc);box-shadow:0 .7cqh 0 var(--accd);font-size:max(18px,3.8cqh);padding-inline:10cqw}
+.btn:active{transform:translateY(.5cqh);box-shadow:0 .2cqh 0 var(--accd)}
+.btn:focus-visible,.skin:focus-visible,.icon:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.row{display:flex;gap:3cqw;flex-wrap:wrap;justify-content:center}
+.skins{display:flex;gap:1.8cqw;justify-content:center;flex-wrap:wrap}
+.skin{position:relative;width:16cqw;padding:.6cqh 0 .5cqh;border-radius:1.6cqh;border:3px solid transparent;background:#3a241a99;color:#fff;font:700 max(11px,1.55cqh)/1.1 "Baloo 2",system-ui,sans-serif;cursor:pointer;display:grid;justify-items:center;gap:.2cqh}
+.skin img{width:13cqw;aspect-ratio:4/3;display:block}
+.skin[aria-pressed=true]{border-color:var(--acc);background:#ffffff55}
+.skin:disabled{cursor:not-allowed}
+.skin:disabled img{filter:brightness(0) opacity(.4)}
+.best{margin:0;font-size:max(14px,2.4cqh);color:#fff;text-shadow:0 2px 4px #0008}
+.best b{color:var(--acc)}
+.card{background:var(--card);color:var(--cardink);border-radius:2.4cqh;padding:2.4cqh 6cqw;display:flex;align-items:center;gap:6cqw;box-shadow:0 .8cqh 0 #b98f6a,0 2cqh 4cqh #0005}
+.medal{width:17cqw;aspect-ratio:1;border-radius:50%;display:grid;place-items:center;font:800 max(12px,1.7cqh)/1 "Baloo 2",sans-serif;color:#3a1e10;background:#e9d8c0;box-shadow:inset 0 -.8cqh 0 #0002,inset 0 0 0 .6cqh #fff6}
+.medal.none{color:#a08060}
+.nums{display:grid;gap:1.2cqh;text-align:right}
+.nums span{display:block;font-size:max(12px,1.8cqh);font-weight:700;color:#a0603a}
+.nums b{display:block;font-size:6cqh;line-height:1}
+.note{margin:0;min-height:3cqh;font-size:max(14px,2.4cqh);font-weight:700;color:var(--acc);text-shadow:0 2px 4px #0009}
+.icon{position:absolute;top:calc(env(safe-area-inset-top) + 2cqh);width:max(44px,10cqw);height:max(44px,10cqw);border-radius:50%;border:0;background:#0006;color:#fff;display:grid;place-items:center;cursor:pointer;z-index:2}
+.icon svg{width:55%;height:55%}
+#mute{right:3cqw}#pauseBtn{left:3cqw}
+.icon[hidden]{display:none}
+#load{position:absolute;inset:0;display:grid;place-items:center;background:var(--bg);color:var(--soft);font-weight:700;transition:opacity .6s}
+@media (prefers-reduced-motion:reduce){.btn{transition:none}#ready span{animation:none}}
+</style>
+</head>
+<body>
+<aside>
+ <h1>Kono</h1>
+ <p>Guide the village weaver between the mud-brick towers. <kbd>Space</kbd>, click or tap to flap. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes.</p>
+ <h2>The flight gets harder</h2>
+ <ol id="ladder"></ol>
+</aside>
+
+<main class="stage" id="stage">
+ <canvas id="c" aria-label="Kono game"></canvas>
+ <div class="hud" id="hud" hidden><div id="score">0</div><div id="prog"><span id="pName">Dawn</span><i><em id="pBar"></em></i></div></div>
+ <div id="banner"><small id="bSmall">Stage 2</small><b id="bName">Noon</b></div>
+ <div id="ready" hidden><b>Get ready</b><span></span><p>Tap to flap</p></div>
+ <div id="vig"></div>
+ <div id="flash"></div>
+ <button class="icon" id="pauseBtn" aria-label="Pause" hidden><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
+ <button class="icon" id="mute" aria-label="Mute sound" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path id="cross" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none"/></svg></button>
+
+ <section class="panel" id="menu" hidden>
+  <h1>Kono</h1>
+  <p class="sub">A weaver bird's flight across the Sahel</p>
+  <div class="skins" id="skins" role="group" aria-label="Choose your bird"></div>
+  <button class="btn primary" id="play">Play</button>
+  <p class="hint">Tap, click or press Space to flap</p>
+  <p class="best">Best <b id="mBest">0</b></p>
+ </section>
+
+ <section class="panel" id="over" hidden>
+  <h2>Grounded!</h2>
+  <div class="card">
+   <div class="medal none" id="medal">No medal</div>
+   <div class="nums"><div><span>Score</span><b id="oScore">0</b></div><div><span>Best</span><b id="oBest">0</b></div></div>
+  </div>
+  <p class="note" id="oNote"></p>
+  <div class="row"><button class="btn primary" id="again">Fly again</button><button class="btn" id="home">Menu</button></div>
+ </section>
+
+ <section class="panel" id="paused" hidden>
+  <h2>Paused</h2>
+  <button class="btn primary" id="resume">Resume</button>
+  <p class="hint">Press P or Space to continue</p>
+ </section>
+ <div id="load">Loading the Sahel…</div>
+</main>
+
+<script src="kono.js"></script>
+</body>
+</html>

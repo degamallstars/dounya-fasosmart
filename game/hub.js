@@ -245,7 +245,7 @@ function track(ps){
   if(TB.hbs[p.pid]!==p.hb||TB.seen[p.pid]==null){TB.hbs[p.pid]=p.hb;TB.seen[p.pid]=now}}
 }
 function leaveTable(quiet){
- if(!TB)return;const t=TB;TB=null;clearTimeout(t.bt);
+ if(!TB)return;const t=TB;TB=null;clearTimeout(t.bt);clearTimeout(t.lt);
  if(t.ch){t.ch.set({st:null,acts:null,sit:false});const c=t.ch;setTimeout(()=>c.leave(),300)}
  ses.set('table',null);setLobby();
  if(!quiet)show('home');
@@ -262,7 +262,7 @@ function onPeers(){
   if(!best||newer(st,best))best=st}
  if(TB.isHost){
   /* two hosts (one came back after a pause): the newer state wins, ties go to the lower id */
-  if(best&&best.host!==me.pid&&newer(best,TB.T)){TB.isHost=false;clearTimeout(TB.bt);TB.T=clone(best);TB.priv=null;pub();render();toast('Another player is hosting the table now')}
+  if(best&&best.host!==me.pid&&newer(best,TB.T)){TB.isHost=false;clearTimeout(TB.bt);clearTimeout(TB.lt);TB.T=clone(best);TB.priv=null;pub();render();toast('Another player is hosting the table now')}
   else hostPeers(ps);
  }else if(best){
   const changed=!TB.T||TB.T.ver!==best.ver||TB.T.host!==best.host;
@@ -307,7 +307,7 @@ function applyAct(pid,a){
 function commit(){
  const T=TB.T;T.ver++;
  if(!TB.local&&TB.isHost&&TB.ch){pub();const n=JSON.stringify(T).length;if(n>3800)console.warn('table state is large',n)}
- setLobby();render();schedBots();
+ setLobby();render();schedBots();schedLimit();
 }
 function send(a,as){
  if(!TB||!TB.T)return;
@@ -343,6 +343,19 @@ function schedBots(){
    if(T.gs===before&&!TABLE_ACTS.includes(a.t)){T.err=err;continue}   /* refused: let another seat try */
    commit();return}
  },T.seats.some(s=>s.bot)?650+Math.random()*450:1500);
+}
+/* thinking time: when a person's time for a move runs out, the computer makes it for them */
+function schedLimit(){
+ if(!TB)return;clearTimeout(TB.lt);TB.lt=0;
+ if(!TB.isHost)return;const T=TB.T,G=GAMES[T.g];
+ if(T.phase!=='play'||!T.gs||!G.limit||G.over(T.gs))return;
+ const sec=G.limit(T.gs),turn=G.turn(T.gs);if(!sec||turn<0||!T.seats[turn]||T.seats[turn].bot)return;
+ const v=T.ver;
+ TB.lt=setTimeout(()=>{
+  if(!TB)return;TB.lt=0;if(!TB.isHost||TB.T!==T||T.ver!==v||T.phase!=='play')return;
+  let a=null;try{a=G.bot(T.gs,TB.priv,turn)}catch(e){console.error('time out move',e)}if(!a)return;
+  const before=T.gs,err=T.err;applyAct(T.seats[turn].pid,a);if(T.gs===before){T.err=err;return}
+  if(T.log)T.log.m='@'+turn+' ran out of time. '+T.log.m;commit()},sec*1000+700);
 }
 /* the watchdog: every second, keep the table moving */
 setInterval(()=>{
@@ -397,7 +410,7 @@ function render(){
  const endButtons=host?`<div class="endb"><button class="btn acc" data-hub="again">Play again</button><button class="btn" data-hub="lobby">${TB.local?'Change players':'Back to the table'}</button></div>`:`<p class="soft">Waiting for the host to start another game…</p><button class="btn" data-hub="leave">Leave</button>`;
  let gv=el.querySelector('#gview');
  if(!gv||gv.dataset.g!==T.g){el.innerHTML='<div id="gview"></div><div id="gfoot"></div>';gv=el.querySelector('#gview');gv.dataset.g=T.g}
- const ctx={my,names:T.seats.map(s=>s.name+(s.bot?' (cpu)':'')),esc,log:fmtLog(T),isHost:host,local:TB.local,send,endButtons};
+ const ctx={my,bots:T.seats.map(s=>!!s.bot),names:T.seats.map(s=>s.name+(s.bot?' (cpu)':'')),esc,log:fmtLog(T),isHost:host,local:TB.local,send,endButtons};
  if(T.log&&T.log.k!==TB.logK){if(TB.logK!=null)sfx(sndOf(T.log.m));TB.logK=T.log.k}
  const tn=G.turn(T.gs);if(!TB.local&&tn===my&&my>=0&&TB.lastTurn!==tn+'|'+T.ver&&TB.lastTurn&&TB.lastTurn.split('|')[0]!=String(tn))setTimeout(()=>sfx('turn'),250);TB.lastTurn=tn+'|'+T.ver;
  const ov=!!G.over(T.gs);if(ov&&TB.wasOver===false){confetti();sfx('win')}TB.wasOver=ov;

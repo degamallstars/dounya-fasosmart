@@ -13,7 +13,8 @@ const COLS_FOR={2:[0,2],3:[0,1,2],4:[0,1,2,3]};
 
 function setup(n,o){
  o=o||{};const R={exit:!!o.exit,star:!!o.star,quick:!!o.quick};
- const gs={n,R,cl:COLS_FOR[n],tk:Array.from({length:n},()=>[R.quick?0:-1,-1,-1,-1]),cur:0,die:0,rolled:false,six:0,mv:[],done:[],phase:'play',last:null,k:0};
+ const tm=[0,10,20].includes(+o.timer)?+o.timer:0;
+ const gs={n,R,tm,cl:COLS_FOR[n],tk:Array.from({length:n},()=>[R.quick?0:-1,-1,-1,-1]),cur:0,die:0,rolled:false,six:0,mv:[],done:[],phase:'play',last:null,k:0};
  return{gs,priv:{},log:'@0 rolls first. Roll a '+(R.exit?'1 or 6':'6')+' to bring a token out.'};
 }
 function legal(gs,s,d){const r=[],R=gs.R||{};gs.tk[s].forEach((p,i)=>{if(p===-1){if(d===6||(R.exit&&d===1))r.push(i)}else if(p<56&&p+d<=56)r.push(i)});return r}
@@ -75,8 +76,13 @@ function bot(gs,P,s){
 /* ---------- view ---------- */
 const PIPS={1:[[50,50]],2:[[28,28],[72,72]],3:[[28,28],[50,50],[72,72]],4:[[28,28],[72,28],[28,72],[72,72]],5:[[28,28],[72,28],[50,50],[28,72],[72,72]],6:[[28,24],[72,24],[28,50],[72,50],[28,76],[72,76]]};
 const die=(v,c)=>`<svg viewBox="0 0 100 100" class="die"><rect x="4" y="4" width="92" height="92" rx="20" fill="#fff8ec" stroke="${c||'#3a1e10'}" stroke-width="6"/>${(PIPS[v]||[]).map(([x,y])=>`<circle cx="${x}" cy="${y}" r="9" fill="#3a1e10"/>`).join('')}</svg>`;
+const LIGHT=['#f58a72','#62cf8c','#ffd84f','#6a9ff2'],DARK=['#8f2414','#18603a','#a87b00','#1a4490'];
+const PIN=c=>`<ellipse class="ring" cy=".36" rx=".5" ry=".2"/><g class="pin"><ellipse cy=".38" rx=".36" ry=".12" fill="#0007"/>`+
+ `<path d="M-.36 .32C-.36 .13-.19 .05-.14-.05L.14-.05C.19 .05 .36 .13 .36 .32C.22 .42-.22 .42-.36 .32Z" fill="url(#pb${c})" stroke="${DARK[c]}" stroke-width=".045"/>`+
+ `<ellipse cy="-.07" rx=".2" ry=".075" fill="url(#pb${c})" stroke="${DARK[c]}" stroke-width=".04"/>`+
+ `<circle cy="-.31" r=".23" fill="url(#ph${c})" stroke="${DARK[c]}" stroke-width=".045"/><ellipse cx="-.08" cy="-.4" rx=".07" ry=".05" fill="#fff" opacity=".75"/></g>`;
 function boardSVG(){
- let s='';const cell=(r,c,f,extra='')=>`<rect x="${c}" y="${r}" width="1" height="1" fill="${f}" stroke="#7a5a44" stroke-width=".04"${extra}/>`;
+ let s='<defs>'+HEX.map((h,i)=>`<linearGradient id="pb${i}" x1="0" x2="1"><stop offset="0" stop-color="${LIGHT[i]}"/><stop offset=".5" stop-color="${h}"/><stop offset="1" stop-color="${DARK[i]}"/></linearGradient><radialGradient id="ph${i}" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="${LIGHT[i]}"/><stop offset=".45" stop-color="${h}"/><stop offset="1" stop-color="${DARK[i]}"/></radialGradient>`).join('')+'</defs>';const cell=(r,c,f,extra='')=>`<rect x="${c}" y="${r}" width="1" height="1" fill="${f}" stroke="#7a5a44" stroke-width=".04"${extra}/>`;
  TRACK.forEach(([r,c],i)=>{const st=[0,13,26,39].indexOf(i);s+=cell(r,c,st>=0?HEX[st]:'#fffaf0');
   if(SAFE.has(i)&&st<0)s+=`<path transform="translate(${c+.5} ${r+.5}) scale(.034)" d="M0-10l2.9 6 6.6.9-4.8 4.6 1.2 6.5L0 4.9-5.9 8l1.2-6.5-4.8-4.6 6.6-.9z" fill="#c9a37a"/>`});
  HOME.forEach((h,k)=>h.forEach(([r,c])=>s+=cell(r,c,HEX[k])));
@@ -93,29 +99,38 @@ function spot(gs,s,i,pp){
 }
 function render(el,gs,x){
  const my=x.my,N=x.names;
- if(el.dataset.k!=='ludo'){el.dataset.k='ludo';el.innerHTML=`<div class="ludo"><div class="ludo-side"><div class="ludo-pl"></div></div><div class="ludo-bw">${boardSVG()}</div><div class="ludo-ctl"><div class="ludo-die"></div><p class="log"></p><div class="ludo-act"></div></div></div><div class="ludo-end"></div>`}
+ if(el.dataset.k!=='ludo'){el.dataset.k='ludo';el.innerHTML=`<div class="ludo"><div class="ludo-side"><div class="ludo-pl"></div></div><div class="ludo-bw">${boardSVG()}</div><div class="ludo-ctl"><div class="ludo-die"><svg class="tmr" viewBox="0 0 100 100" aria-hidden="true"></svg><div class="dslot"></div></div><p class="log"></p><div class="ludo-act"></div></div></div><div class="ludo-end"></div>`}
  const g=el.querySelector('.toks'),myTurn=my===gs.cur&&gs.phase==='play';
  /* group tokens on the same cell so they sit side by side */
  const pos=[],at={};
  for(let s=0;s<gs.n;s++)for(let i=0;i<4;i++){const[cx,cy,k]=spot(gs,s,i);const key=k==='t'?cx+','+cy:s+'-'+i;(at[key]=at[key]||[]).push(pos.length);pos.push({s,i,cx,cy})}
- for(const k in at){const l=at[k];if(l.length>1)l.forEach((j,n)=>{const a=n/l.length*Math.PI*2;pos[j].cx+=Math.cos(a)*.2;pos[j].cy+=Math.sin(a)*.2;pos[j].sm=1})}
- if(g.children.length!==pos.length){g.innerHTML=pos.map(p=>`<g class="tok" data-s="${p.s}" data-i="${p.i}"><circle r=".4" class="ring"/><circle r=".34" fill="${HEX[gs.cl[p.s]]}" stroke="#2a160a" stroke-width=".07"/><circle r=".14" fill="#fff" opacity=".55" cx="-.08" cy="-.09"/></g>`).join('')}
+ for(const k in at){const l=at[k];if(l.length>1)l.forEach((j,n)=>{const a=n/l.length*Math.PI*2;pos[j].cx+=Math.cos(a)*.2;pos[j].cy+=Math.sin(a)*.16;pos[j].sm=1})}
+ for(const p of pos)if(gs.tk[p.s][p.i]===56)p.sm=2;
+ pos.sort((a,b)=>a.cy-b.cy);   /* pins lower on the board are drawn in front */
+ if(g.children.length!==pos.length){g.innerHTML=pos.map(p=>`<g class="tok" data-s="${p.s}" data-i="${p.i}">${PIN(gs.cl[p.s])}</g>`).join('')}
+ const els=[...g.children],want=pos.map(p=>els.find(e=>e.dataset.s==p.s&&e.dataset.i==p.i));if(want.some((t,j)=>t!==els[j]))want.forEach(t=>t&&g.appendChild(t));
  const L=gs.last,hop=L&&L.k!==render.lk&&render.lk!=null;render.lk=L?L.k:null;
  const steps=hop&&L.from>=0?L.to-L.from:0,HOP=Math.max(70,Math.min(130,900/(steps||1)));
  clearTimeout(render.ht);(render.hops||[]).forEach(clearTimeout);render.hops=[];
  [...g.children].forEach((t,j)=>{const p=pos.find(q=>q.s==t.dataset.s&&q.i==t.dataset.i);const can=myTurn&&gs.rolled&&gs.mv.includes(p.i)&&p.s===my;
-  const fin=`translate(${p.cx}px,${p.cy}px) scale(${p.sm?.78:1})`;
+  const fin=`translate(${p.cx}px,${p.cy}px) scale(${p.sm===2?.7:p.sm?.9:1.12})`;
   t.classList.toggle('can',can);t.classList.toggle('mine',p.s===my);
   if(hop&&steps>0&&p.s===L.s&&p.i===L.t){t.classList.add('hop');
    for(let k=1;k<=steps;k++){const[cx,cy]=spot(gs,L.s,L.t,L.from+k);render.hops.push(setTimeout(()=>{t.style.transform=k===steps?fin:`translate(${cx}px,${cy}px) scale(1.12)`;if(k===steps)setTimeout(()=>t.classList.remove('hop'),HOP)},HOP*(k-1)))}}
   else if(hop&&L.cap&&L.cap.includes(p.s)&&steps>0&&t.style.transform!==fin){render.hops.push(setTimeout(()=>{t.style.transform=fin},HOP*steps+150))}
   else t.style.transform=fin});
  el.querySelector('.ludo-pl').innerHTML=N.map((n,s)=>`<div class="lp${s===gs.cur&&gs.phase==='play'?' on':''}"><i style="background:${HEX[gs.cl[s]]}"></i><b>${x.esc(n)}</b><small>${gs.done.includes(s)?'Place '+(gs.done.indexOf(s)+1):gs.tk[s].filter(p=>p===56).length+'/4 home'}</small></div>`).join('');
- el.querySelector('.ludo-die').innerHTML=gs.die?`<div class="dw${gs.k!==render.k?' roll':''}">${die(gs.die,HEX[gs.cl[gs.cur]])}</div>`:'';render.k=gs.k;
+ const dieEl=el.querySelector('.ludo-die'),human=x.bots?!x.bots[gs.cur]:true,canRoll=myTurn&&!gs.rolled;
+ dieEl.querySelector('.dslot').innerHTML=gs.die?`<div class="dw${gs.k!==render.k?' roll':''}">${die(gs.die,HEX[gs.cl[gs.cur]])}</div>`:'<div class="die-ph"></div>';render.k=gs.k;
+ dieEl.classList.toggle('tap',canRoll);if(canRoll)dieEl.dataset.a='roll';else delete dieEl.dataset.a;
+ /* the thinking time for a person's turn: the ring empties, then the computer moves for them */
+ const tk=gs.tm&&gs.phase==='play'&&human?gs.k+'|'+gs.cur+'|'+gs.rolled:'';
+ if(tk!==render.tk){render.tk=tk;const r=dieEl.querySelector('.tmr');
+  r.innerHTML=tk?`<circle class="bg" cx="50" cy="50" r="46"/><circle class="fg" cx="50" cy="50" r="46" style="animation-duration:${gs.tm}s;stroke:${HEX[gs.cl[gs.cur]]}"/>`:''}
  el.querySelector('.log').innerHTML=x.log;
  let act='';
  if(gs.phase==='play'){
-  if(myTurn&&!gs.rolled)act=`<button class="btn acc big" data-a="roll">Roll the die</button>`;
+  if(myTurn&&!gs.rolled)act=`<button class="btn acc big" data-a="roll">Roll the die</button>`+(gs.tm?`<p class="hint">${gs.tm} seconds per move</p>`:'');
   else if(myTurn)act=`<p class="hint">Tap a glowing ${CN[gs.cl[my]].toLowerCase()} token to move it ${gs.die}.</p>`;
   else act=`<p class="hint">${x.esc(N[gs.cur])} (${CN[gs.cl[gs.cur]]}) is playing…</p>`;
  }
@@ -128,9 +143,9 @@ const RULES=`<p>Get all four of your tokens around the board and into your home 
 <ul><li>Roll a <b>6</b> to bring a token out of your yard onto your start square.</li><li>A 6 gives you another roll. Three 6s in a row and you lose the turn.</li>
 <li>Land exactly on a lone opponent token to send it back to its yard, and roll again. Tokens on a <b>star</b> or coloured start square are safe, and two tokens of one colour on a square protect each other.</li>
 <li>After one lap your tokens turn into your coloured home column. You need the exact number to reach home, and getting a token home earns another roll.</li>
-<li>First player with all four tokens home wins; the others play on for the places.</li></ul><p><b>Kono twists</b> (optional): leave the yard on a 1 as well as a 6, lucky stars that give a bonus roll, and a quick start with one token already out.</p>`;
+<li>First player with all four tokens home wins; the others play on for the places.</li></ul><p><b>Thinking time:</b> a ring around the die shows the time left to roll or move (10 seconds unless the table chose otherwise). When it runs out, the computer makes the move for you.</p><p><b>Kono twists</b> (optional): leave the yard on a 1 as well as a 6, lucky stars that give a bonus roll, and a quick start with one token already out.</p>`;
 (window.GAMES=window.GAMES||{}).ludo={id:'ludo',name:'Ludo',min:2,max:4,bots:true,line:'Race your four tokens home and knock rivals back',
- opts:[{k:'exit',label:'Leave the yard on a 1 or a 6',type:'bool',def:false},{k:'star',label:'Lucky stars: landing on a star gives a bonus roll',type:'bool',def:false},{k:'quick',label:'Quick start: one token already out',type:'bool',def:false}],
+ opts:[{k:'timer',label:'Thinking time per move',type:'select',def:10,choices:[[10,'10 seconds'],[20,'20 seconds'],[0,'No limit']]},{k:'exit',label:'Leave the yard on a 1 or a 6',type:'bool',def:false},{k:'star',label:'Lucky stars: landing on a star gives a bonus roll',type:'bool',def:false},{k:'quick',label:'Quick start: one token already out',type:'bool',def:false}],
  presets:[['Classic rules',{exit:false,star:false,quick:false}],['Kono twists',{exit:true,star:true,quick:true}]],
- setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{TRACK,HOME,abs,legal}};
+ setup,act,recover:()=>({}),turn,bot,limit:gs=>gs.tm||0,render,rules:RULES,over:gs=>gs.phase==='over',_t:{TRACK,HOME,abs,legal}};
 })();

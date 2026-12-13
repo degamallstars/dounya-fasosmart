@@ -120,6 +120,6 @@ const RULES=`<p>Thirteen rounds. On your turn roll the five dice up to three tim
 <li>Each extra five of a kind scores a <b>100 bonus</b> if your Five of a kind box holds 50. It also works as a joker: you must use the matching upper box if it's free, otherwise any lower box at full value (25, 30, 40), otherwise take 0 in an upper box.</li></ul><p>Highest total after 13 rounds wins.</p><p><b>Kono twist</b> (optional): each player has one <b>Lucky roll</b> per game, a fourth roll to use on any turn.</p>`;
 (window.GAMES=window.GAMES||{}).dice={id:'dice',name:'Five Dice',min:1,max:6,bots:true,line:'Roll, keep, roll again: fill 13 boxes for the best score',
  opts:[{k:'lucky',label:'Lucky roll: one extra roll per player, once a game',type:'bool',def:false}],
- presets:[['Classic rules',{lucky:false}],['Kono twist',{lucky:true}]],
+ presets:[['Classic rules',{lucky:false},'Three rolls a turn, thirteen rounds.'],['Kono twist',{lucky:true},'One extra Lucky roll per game.']],
  setup,act,recover:()=>({}),turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{value,allowed,total}};
 })();

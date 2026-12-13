@@ -10,11 +10,13 @@ const HOME=[[[7,1],[7,2],[7,3],[7,4],[7,5]],[[1,7],[2,7],[3,7],[4,7],[5,7]],[[7,
 const YARD=[[0,0],[0,9],[9,9],[9,0]],FIN=[[7,6.35],[6.35,7],[7,7.65],[7.65,7]];
 const abs=(col,p)=>(col*13+p)%52;
 const COLS_FOR={2:[0,2],3:[0,1,2],4:[0,1,2,3]};
+const colsFor=(n,c)=>COLS_FOR[n].map(k=>(k+(c|0))%4);
 
 function setup(n,o){
  o=o||{};const R={exit:!!o.exit,star:!!o.star,quick:!!o.quick};
  const tm=[0,10,20].includes(+o.timer)?+o.timer:0;
- const gs={n,R,tm,cl:COLS_FOR[n],tk:Array.from({length:n},()=>[R.quick?0:-1,-1,-1,-1]),cur:0,die:0,rolled:false,six:0,mv:[],done:[],phase:'play',last:null,k:0};
+ const c0=[0,1,2,3].includes(+o.col)?+o.col:0;
+ const gs={n,R,tm,cl:colsFor(n,c0),tk:Array.from({length:n},()=>[R.quick?0:-1,-1,-1,-1]),cur:0,die:0,rolled:false,six:0,mv:[],done:[],phase:'play',last:null,k:0};
  return{gs,priv:{},log:'@0 rolls first. Roll a '+(R.exit?'1 or 6':'6')+' to bring a token out.'};
 }
 function legal(gs,s,d){const r=[],R=gs.R||{};gs.tk[s].forEach((p,i)=>{if(p===-1){if(d===6||(R.exit&&d===1))r.push(i)}else if(p<56&&p+d<=56)r.push(i)});return r}
@@ -81,25 +83,42 @@ const PIN=c=>`<ellipse class="ring" cy=".36" rx=".5" ry=".2"/><g class="pin"><el
  `<path d="M-.36 .32C-.36 .13-.19 .05-.14-.05L.14-.05C.19 .05 .36 .13 .36 .32C.22 .42-.22 .42-.36 .32Z" fill="url(#pb${c})" stroke="${DARK[c]}" stroke-width=".045"/>`+
  `<ellipse cy="-.07" rx=".2" ry=".075" fill="url(#pb${c})" stroke="${DARK[c]}" stroke-width=".04"/>`+
  `<circle cy="-.31" r=".23" fill="url(#ph${c})" stroke="${DARK[c]}" stroke-width=".045"/><ellipse cx="-.08" cy="-.4" rx=".07" ry=".05" fill="#fff" opacity=".75"/></g>`;
+/* the board turns so the player looking at it sits bottom-left */
+let ROT=0;
+const rotPt=(x,y)=>{for(let q=0;q<ROT;q++){const t=x;x=15-y;y=t}return[x,y]};
+const corner=col=>(col+ROT)%4;   /* 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left */
 function boardSVG(){
- let s='<defs>'+HEX.map((h,i)=>`<linearGradient id="pb${i}" x1="0" x2="1"><stop offset="0" stop-color="${LIGHT[i]}"/><stop offset=".5" stop-color="${h}"/><stop offset="1" stop-color="${DARK[i]}"/></linearGradient><radialGradient id="ph${i}" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="${LIGHT[i]}"/><stop offset=".45" stop-color="${h}"/><stop offset="1" stop-color="${DARK[i]}"/></radialGradient>`).join('')+'</defs>';const cell=(r,c,f,extra='')=>`<rect x="${c}" y="${r}" width="1" height="1" fill="${f}" stroke="#7a5a44" stroke-width=".04"${extra}/>`;
- TRACK.forEach(([r,c],i)=>{const st=[0,13,26,39].indexOf(i);s+=cell(r,c,st>=0?HEX[st]:'#fffaf0');
-  if(SAFE.has(i)&&st<0)s+=`<path transform="translate(${c+.5} ${r+.5}) scale(.034)" d="M0-10l2.9 6 6.6.9-4.8 4.6 1.2 6.5L0 4.9-5.9 8l1.2-6.5-4.8-4.6 6.6-.9z" fill="#c9a37a"/>`});
- HOME.forEach((h,k)=>h.forEach(([r,c])=>s+=cell(r,c,HEX[k])));
- YARD.forEach(([r,c],k)=>{s+=`<rect x="${c}" y="${r}" width="6" height="6" fill="${HEX[k]}"/><rect x="${c+.7}" y="${r+.7}" width="4.6" height="4.6" rx=".5" fill="#fffaf0"/>`;
-  for(const[dy,dx]of[[1.75,1.75],[1.75,4.25],[4.25,1.75],[4.25,4.25]])s+=`<circle cx="${c+dx}" cy="${r+dy}" r=".62" fill="${HEX[k]}" opacity=".28"/>`});
- s+=`<polygon points="6,6 7.5,7.5 6,9" fill="${HEX[0]}"/><polygon points="6,6 9,6 7.5,7.5" fill="${HEX[1]}"/><polygon points="9,6 9,9 7.5,7.5" fill="${HEX[2]}"/><polygon points="6,9 9,9 7.5,7.5" fill="${HEX[3]}"/>`;
- return`<svg viewBox="-.1 -.1 15.2 15.2" class="ludo-b" role="img" aria-label="Ludo board"><rect x="-.1" y="-.1" width="15.2" height="15.2" rx=".4" fill="#5a3320"/>${s}<g class="toks"></g></svg>`;
+ let s='<defs>'+HEX.map((h,i)=>`<linearGradient id="pb${i}" x1="0" x2="1"><stop offset="0" stop-color="${LIGHT[i]}"/><stop offset=".5" stop-color="${h}"/><stop offset="1" stop-color="${DARK[i]}"/></linearGradient><radialGradient id="ph${i}" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="${LIGHT[i]}"/><stop offset=".45" stop-color="${h}"/><stop offset="1" stop-color="${DARK[i]}"/></radialGradient>`).join('')+'</defs>';
+ const cell=(r,c,f)=>`<rect x="${c}" y="${r}" width="1" height="1" fill="${f}" stroke="#b9ab98" stroke-width=".035"/>`;
+ let b='';
+ TRACK.forEach(([r,c],i)=>{const st=[0,13,26,39].indexOf(i);b+=cell(r,c,st>=0?HEX[st]:'#fffdf8');
+  if(SAFE.has(i)&&st<0)b+=`<path transform="translate(${c+.5} ${r+.52}) scale(.036)" d="M0-10l2.9 6 6.6.9-4.8 4.6 1.2 6.5L0 4.9-5.9 8l1.2-6.5-4.8-4.6 6.6-.9z" fill="#fff" stroke="#8a7a66" stroke-width="1.1" stroke-linejoin="round"/>`;
+  if(st>=0)b+=`<path transform="translate(${c+.5} ${r+.52}) scale(.03)" d="M0-10l2.9 6 6.6.9-4.8 4.6 1.2 6.5L0 4.9-5.9 8l1.2-6.5-4.8-4.6 6.6-.9z" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" opacity=".9"/>`});
+ HOME.forEach((h,k)=>h.forEach(([r,c])=>b+=cell(r,c,HEX[k])));
+ /* entry arrows: the last shared square before each colour's home column */
+ for(let k=0;k<4;k++){const[r,c]=TRACK[abs(k,50)],[hr,hc]=HOME[k][0],dx=hc-c,dy=hr-r,ang=Math.atan2(dy,dx)*180/Math.PI;
+  b+=`<g transform="translate(${c+.5} ${r+.5}) rotate(${ang})" stroke="${HEX[k]}" stroke-width=".11" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M-.3 0H.28M.08-.2L.3 0 .08.2"/></g>`}
+ YARD.forEach(([r,c],k)=>{b+=`<rect x="${c}" y="${r}" width="6" height="6" fill="${HEX[k]}"/><rect x="${c}" y="${r}" width="6" height="6" fill="url(#yg)"/><rect x="${c+.85}" y="${r+.85}" width="4.3" height="4.3" rx=".55" fill="#fffdf8" stroke="${DARK[k]}" stroke-width=".06"/>`;
+  for(const[dy,dx]of[[1.75,1.75],[1.75,4.25],[4.25,1.75],[4.25,4.25]])b+=`<circle cx="${c+dx}" cy="${r+dy}" r=".68" fill="${HEX[k]}"/><circle cx="${c+dx}" cy="${r+dy}" r=".68" fill="none" stroke="${DARK[k]}" stroke-width=".05" opacity=".6"/><circle cx="${c+dx}" cy="${r+dy+.05}" r=".46" fill="#0000001c"/>`});
+ b+=`<polygon points="6,6 7.5,7.5 6,9" fill="${HEX[0]}"/><polygon points="6,6 9,6 7.5,7.5" fill="${HEX[1]}"/><polygon points="9,6 9,9 7.5,7.5" fill="${HEX[2]}"/><polygon points="6,9 9,9 7.5,7.5" fill="${HEX[3]}"/><path d="M6 6L9 9M9 6L6 9" stroke="#ffffff55" stroke-width=".04"/>`;
+ s=s.replace('</defs>','<radialGradient id="yg" cx=".3" cy=".25" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></radialGradient></defs>');
+ return`<svg viewBox="-.2 -.2 15.4 15.4" class="ludo-b" role="img" aria-label="Ludo board">${s}<rect x="-.2" y="-.2" width="15.4" height="15.4" rx=".35" fill="#fffdf8"/><g transform="rotate(${ROT*90} 7.5 7.5)">${b}</g><g class="toks"></g></svg>`;
 }
 function spot(gs,s,i,pp){
- const col=gs.cl[s],p=pp==null?gs.tk[s][i]:pp;
- if(p===-1){const[r,c]=YARD[col];const o=[[1.75,1.75],[1.75,4.25],[4.25,1.75],[4.25,4.25]][i];return[c+o[1],r+o[0],'y']}
- if(p===56){const[r,c]=FIN[col];return[c+(i-1.5)*.18,r+(i-1.5)*.18,'f']}
- const[r,c]=p>50?HOME[col][p-51]:TRACK[abs(col,p)];return[c+.5,r+.5,'t'];
+ const col=gs.cl[s],p=pp==null?gs.tk[s][i]:pp;let x,y,k;
+ if(p===-1){const[r,c]=YARD[col];const o=[[1.75,1.75],[1.75,4.25],[4.25,1.75],[4.25,4.25]][i];x=c+o[1];y=r+o[0];k='y'}
+ else if(p===56){const[r,c]=FIN[col];x=c+(i-1.5)*.18;y=r+(i-1.5)*.18;k='f'}
+ else{const[r,c]=p>50?HOME[col][p-51]:TRACK[abs(col,p)];x=c+.5;y=r+.5;k='t'}
+ [x,y]=rotPt(x,y);return[x,y,k];
 }
+const PAWN=c=>`<svg viewBox="-.6 -.62 1.2 1.12" aria-hidden="true">${PIN(c).replace('<ellipse class="ring" cy=".36" rx=".5" ry=".2"/>','')}</svg>`;
 function render(el,gs,x){
  const my=x.my,N=x.names;
- if(el.dataset.k!=='ludo'){el.dataset.k='ludo';el.innerHTML=`<div class="ludo"><div class="ludo-side"><div class="ludo-pl"></div></div><div class="ludo-bw">${boardSVG()}</div><div class="ludo-ctl"><div class="ludo-die"><svg class="tmr" viewBox="0 0 100 100" aria-hidden="true"></svg><div class="dslot"></div></div><p class="log"></p><div class="ludo-act"></div></div></div><div class="ludo-end"></div>`}
+ /* whose corner is bottom-left: this player online; on a shared phone, the first person at the table */
+ const base=my>=0?my:x.bots?x.bots.findIndex(b=>!b):0;
+ ROT=base>=0?(3-gs.cl[base]+4)%4:0;
+ const key='ludo2|'+ROT;
+ if(el.dataset.k!==key){el.dataset.k=key;el.innerHTML=`<div class="ludo"><div class="lrow lt"><div class="lpc" data-c="0"></div><div class="lpc r" data-c="1"></div></div><div class="ludo-bw">${boardSVG()}</div><div class="lrow lb"><div class="lpc" data-c="3"></div><button type="button" class="ludo-die" aria-label="Die"><svg class="tmr" viewBox="0 0 100 100" aria-hidden="true"></svg><span class="dslot"></span></button><div class="lpc r" data-c="2"></div></div><p class="log"></p><div class="ludo-act"></div></div><div class="ludo-end"></div>`}
  const g=el.querySelector('.toks'),myTurn=my===gs.cur&&gs.phase==='play';
  /* group tokens on the same cell so they sit side by side */
  const pos=[],at={};
@@ -113,16 +132,24 @@ function render(el,gs,x){
  const steps=hop&&L.from>=0?L.to-L.from:0,HOP=Math.max(70,Math.min(130,900/(steps||1)));
  clearTimeout(render.ht);(render.hops||[]).forEach(clearTimeout);render.hops=[];
  [...g.children].forEach((t,j)=>{const p=pos.find(q=>q.s==t.dataset.s&&q.i==t.dataset.i);const can=myTurn&&gs.rolled&&gs.mv.includes(p.i)&&p.s===my;
-  const fin=`translate(${p.cx}px,${p.cy}px) scale(${p.sm===2?.7:p.sm?.9:1.12})`;
+  const fin=`translate(${p.cx}px,${p.cy}px) scale(${p.sm===2?.7:p.sm?.9:1.15})`;
   t.classList.toggle('can',can);t.classList.toggle('mine',p.s===my);
   if(hop&&steps>0&&p.s===L.s&&p.i===L.t){t.classList.add('hop');
-   for(let k=1;k<=steps;k++){const[cx,cy]=spot(gs,L.s,L.t,L.from+k);render.hops.push(setTimeout(()=>{t.style.transform=k===steps?fin:`translate(${cx}px,${cy}px) scale(1.12)`;if(k===steps)setTimeout(()=>t.classList.remove('hop'),HOP)},HOP*(k-1)))}}
+   for(let k=1;k<=steps;k++){const[cx,cy]=spot(gs,L.s,L.t,L.from+k);render.hops.push(setTimeout(()=>{t.style.transform=k===steps?fin:`translate(${cx}px,${cy}px) scale(1.15)`;if(k===steps)setTimeout(()=>t.classList.remove('hop'),HOP)},HOP*(k-1)))}}
   else if(hop&&L.cap&&L.cap.includes(p.s)&&steps>0&&t.style.transform!==fin){render.hops.push(setTimeout(()=>{t.style.transform=fin},HOP*steps+150))}
   else t.style.transform=fin});
- el.querySelector('.ludo-pl').innerHTML=N.map((n,s)=>`<div class="lp${s===gs.cur&&gs.phase==='play'?' on':''}"><i style="background:${HEX[gs.cl[s]]}"></i><b>${x.esc(n)}</b><small>${gs.done.includes(s)?'Place '+(gs.done.indexOf(s)+1):gs.tk[s].filter(p=>p===56).length+'/4 home'}</small></div>`).join('');
+ /* a card for each player, in the corner of their yard */
+ const cards={};for(let s=0;s<gs.n;s++)cards[corner(gs.cl[s])]=s;
+ el.querySelectorAll('.lpc').forEach(c=>{const s=cards[+c.dataset.c];
+  if(s==null){c.innerHTML='';c.className='lpc'+(c.classList.contains('r')?' r':'')+' none';return}
+  const on=s===gs.cur&&gs.phase==='play',home=gs.tk[s].filter(p=>p===56).length;
+  c.className='lpc'+(c.classList.contains('r')?' r':'')+(on?' on':'')+(s===my?' me':'');c.style.setProperty('--pc',HEX[gs.cl[s]]);
+  c.innerHTML=`<span class="pav">${PAWN(gs.cl[s])}</span><span class="pnm"><b>${s===my&&!x.local?'You':x.esc(N[s])}</b><small>${gs.done.includes(s)?'Place '+(gs.done.indexOf(s)+1):'<i class="hm">'+[0,1,2,3].map(k=>`<i class="${k<home?'in':''}"></i>`).join('')+'</i>'}</small></span>`});
  const dieEl=el.querySelector('.ludo-die'),human=x.bots?!x.bots[gs.cur]:true,canRoll=myTurn&&!gs.rolled;
- dieEl.querySelector('.dslot').innerHTML=gs.die?`<div class="dw${gs.k!==render.k?' roll':''}">${die(gs.die,HEX[gs.cl[gs.cur]])}</div>`:'<div class="die-ph"></div>';render.k=gs.k;
- dieEl.classList.toggle('tap',canRoll);if(canRoll)dieEl.dataset.a='roll';else delete dieEl.dataset.a;
+ dieEl.style.setProperty('--pc',HEX[gs.cl[gs.cur]]);
+ dieEl.querySelector('.dslot').innerHTML=gs.die?`<span class="dw${gs.k!==render.k?' roll':''}">${die(gs.die,HEX[gs.cl[gs.cur]])}</span>`:`<span class="dw">${die(6,HEX[gs.cl[gs.cur]])}</span>`;render.k=gs.k;
+ dieEl.classList.toggle('tap',canRoll);dieEl.disabled=!canRoll;if(canRoll)dieEl.dataset.a='roll';else delete dieEl.dataset.a;
+ dieEl.setAttribute('aria-label',canRoll?'Roll the die':gs.die?'Die shows '+gs.die:'Die');
  /* the thinking time for a person's turn: the ring empties, then the computer moves for them */
  const tk=gs.tm&&gs.phase==='play'&&human?gs.k+'|'+gs.cur+'|'+gs.rolled:'';
  if(tk!==render.tk){render.tk=tk;const r=dieEl.querySelector('.tmr');
@@ -130,9 +157,9 @@ function render(el,gs,x){
  el.querySelector('.log').innerHTML=x.log;
  let act='';
  if(gs.phase==='play'){
-  if(myTurn&&!gs.rolled)act=`<button class="btn acc big" data-a="roll">Roll the die</button>`+(gs.tm?`<p class="hint">${gs.tm} seconds per move</p>`:'');
-  else if(myTurn)act=`<p class="hint">Tap a glowing ${CN[gs.cl[my]].toLowerCase()} token to move it ${gs.die}.</p>`;
-  else act=`<p class="hint">${x.esc(N[gs.cur])} (${CN[gs.cl[gs.cur]]}) is playing…</p>`;
+  if(myTurn&&!gs.rolled)act=`<p class="hint go">Your turn: tap the die to roll</p>`;
+  else if(myTurn)act=`<p class="hint go">Tap a glowing token to move it ${gs.die}</p>`;
+  else act=`<p class="hint">${x.esc(N[gs.cur])} is playing…</p>`;
  }
  el.querySelector('.ludo-act').innerHTML=act;
  el.querySelector('.ludo-end').innerHTML=gs.phase==='over'?`<div class="panel"><h2>${x.esc(N[gs.done[0]])} wins!</h2><ol class="rank">${gs.done.map(s=>`<li><i style="background:${HEX[gs.cl[s]]}"></i>${x.esc(N[s])}</li>`).join('')}</ol>${x.endButtons}</div>`:'';
@@ -145,7 +172,7 @@ const RULES=`<p>Get all four of your tokens around the board and into your home 
 <li>After one lap your tokens turn into your coloured home column. You need the exact number to reach home, and getting a token home earns another roll.</li>
 <li>First player with all four tokens home wins; the others play on for the places.</li></ul><p><b>Thinking time:</b> a ring around the die shows the time left to roll or move (10 seconds unless the table chose otherwise). When it runs out, the computer makes the move for you.</p><p><b>Kono twists</b> (optional): leave the yard on a 1 as well as a 6, lucky stars that give a bonus roll, and a quick start with one token already out.</p>`;
 (window.GAMES=window.GAMES||{}).ludo={id:'ludo',name:'Ludo',min:2,max:4,bots:true,line:'Race your four tokens home and knock rivals back',
- opts:[{k:'timer',label:'Thinking time per move',type:'select',def:10,choices:[[10,'10 seconds'],[20,'20 seconds'],[0,'No limit']]},{k:'exit',label:'Leave the yard on a 1 or a 6',type:'bool',def:false},{k:'star',label:'Lucky stars: landing on a star gives a bonus roll',type:'bool',def:false},{k:'quick',label:'Quick start: one token already out',type:'bool',def:false}],
- presets:[['Classic rules',{exit:false,star:false,quick:false}],['Kono twists',{exit:true,star:true,quick:true}]],
+ opts:[{k:'col',label:'Colour of the first player (the host online)',type:'swatch',def:3,choices:[[0,'Red','#d9452b'],[1,'Green','#2f9e5b'],[2,'Gold','#f2b705'],[3,'Blue','#2f6fd6']]},{k:'timer',label:'Thinking time per move',type:'select',def:10,choices:[[10,'10 seconds'],[20,'20 seconds'],[0,'No limit']]},{k:'exit',label:'Leave the yard on a 1 or a 6',type:'bool',def:false},{k:'star',label:'Lucky stars: landing on a star gives a bonus roll',type:'bool',def:false},{k:'quick',label:'Quick start: one token already out',type:'bool',def:false}],
+ presets:[['Classic rules',{exit:false,star:false,quick:false},'Roll a 6 to come out.'],['Kono twists',{exit:true,star:true,quick:true},'Out on 1 or 6, lucky stars, quick start.']],
  setup,act,recover:()=>({}),turn,bot,limit:gs=>gs.tm||0,render,rules:RULES,over:gs=>gs.phase==='over',_t:{TRACK,HOME,abs,legal}};
 })();

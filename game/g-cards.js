@@ -309,6 +309,6 @@ const RULES=`<p>Get rid of all your cards. On your turn, play a card that matche
   {k:'combo',label:'Combos: play same numbers or symbols together',type:'bool',def:false},{k:'chain',label:'Action chains: after a Skip, Reverse or Draw Two, add more cards of that colour',type:'bool',def:false},{k:'stack',label:'Stacking +2 and +4',type:'bool',def:false},
   {k:'jump',label:'Jump-in with an identical card',type:'bool',def:false},{k:'sz',label:'7 swaps hands, 0 passes hands',type:'bool',def:false},
   {k:'dtm',label:'Draw until you can play',type:'bool',def:false}],
- presets:[['Classic rules',{combo:false,chain:false,stack:false,jump:false,sz:false,dtm:false}],['Party rules',{combo:true,chain:true,stack:true,jump:true,sz:true,dtm:false}]],
+ presets:[['Classic rules',{combo:false,chain:false,stack:false,jump:false,sz:false,dtm:false},'One card a turn, the rules on the box.'],['Party rules',{combo:true,chain:true,stack:true,jump:true,sz:true,dtm:false},'Combos, chains, stacking, jump-in and 7-0.']],
  setup,act,recover,turn,bot,render,rules:RULES,over:gs=>gs.phase==='over',_t:{canPlay,cards,fullDeck,pts,firstOk,isChain,isCombo}};
 })();

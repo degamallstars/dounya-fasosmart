@@ -146,14 +146,23 @@ function act(gs,P,s,a){
  return'Unknown move';
 }
 const turn=gs=>gs.phase==='over'?-1:gs.card?gs.card.who:gs.cur;
-let pickCat='',ang=0,lastSp=-1,timerEnd=0,timerI=0;
+let pickCat='',ang=0,lastSp=-1,timerEnd=0,timerI=0,endArm=0,spinUntil=0;
+/* a green glass bottle: the neck points at whoever goes next */
+const BOTTLE=`<svg class="bottle" viewBox="0 0 60 190" style="" aria-hidden="true"><defs>
+<linearGradient id="tdG" x1="0" x2="1"><stop offset="0" stop-color="#0a3a22"/><stop offset=".3" stop-color="#2fae69"/><stop offset=".55" stop-color="#1d8a4f"/><stop offset="1" stop-color="#08311c"/></linearGradient>
+<linearGradient id="tdC" x1="0" x2="1"><stop offset="0" stop-color="#a87400"/><stop offset=".45" stop-color="#ffd75e"/><stop offset="1" stop-color="#9a6a00"/></linearGradient></defs>
+<path d="M23 8h14v32c0 11 17 19 17 38v96a12 12 0 0 1-12 12H18a12 12 0 0 1-12-12V78c0-19 17-27 17-38z" fill="url(#tdG)" stroke="#06261a" stroke-width="2"/>
+<path d="M12 96h36v34H12z" fill="#f4e4c4"/><path d="M12 101h36M12 125h36" stroke="#d9452b" stroke-width="3"/>
+<text x="30" y="118" text-anchor="middle" font-size="11" font-weight="800" fill="#3a1e10" font-family="Baloo 2,sans-serif">KONO</text>
+<rect x="13" y="78" width="5" height="96" rx="2.5" fill="#fff" opacity=".28"/><rect x="26" y="14" width="3" height="26" rx="1.5" fill="#fff" opacity=".35"/>
+<rect x="21" y="1" width="18" height="12" rx="3" fill="url(#tdC)" stroke="#6b4a00" stroke-width="1.2"/><path d="M23 5h14M23 9h14" stroke="#6b4a00" stroke-width=".8" opacity=".6"/></svg>`;
 function render(el,gs,x){
  const my=x.my,N=x.names,doer=gs.card?gs.card.who:gs.cur,mine=my>=0&&(my===doer||(my===gs.cur&&!gs.card))&&gs.phase!=='over';
  const nm=i=>x.esc(N[i]);
  let main='';
  if(gs.phase==='pick'){
   let ring='';
-  if(gs.spin){const R=42;ring=`<div class="ring">${N.map((n,i)=>{const a=i/gs.n*Math.PI*2-Math.PI/2;return`<span class="rn${i===gs.cur?' on':''}" style="left:${50+Math.cos(a)*R}%;top:${50+Math.sin(a)*R}%">${x.esc(n)}</span>`}).join('')}<svg class="bottle" viewBox="0 0 40 120" style="transform:rotate(${ang}deg)"><path d="M16 4h8v20c0 6 10 12 10 26v62a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6V50c0-14 10-20 10-26z" fill="#2f9e5b" stroke="#fff8ec" stroke-width="3"/><rect x="15" y="2" width="10" height="8" rx="2" fill="#f7c815"/><path d="M12 60h16v28H12z" fill="#fff8ec" opacity=".8"/></svg></div>`}
+  if(gs.spin){const R=43;ring=`<div class="ring"><div class="mat"></div>${N.map((n,i)=>{const a=i/gs.n*Math.PI*2-Math.PI/2;return`<span class="rn${i===gs.cur?' on':''}" style="left:${50+Math.cos(a)*R}%;top:${50+Math.sin(a)*R}%"><i>${x.esc(n.slice(0,1).toUpperCase())}</i>${x.esc(n)}</span>`}).join('')}${BOTTLE.replace('style=""',`style="transform:rotate(${ang}deg)"`)}</div>`}
   main=`<div class="td-card td-pick">${ring}<p class="td-who">${mine&&!x.local?'Your turn':nm(gs.cur)+'\'s turn'}</p><h2>Truth or dare?</h2>`;
   if(mine)main+=`<div class="td-cats" role="group" aria-label="Category"><button class="chip${!pickCat?' on':''}" data-c="">Any</button>${gs.cats.map(k=>`<button class="chip${pickCat===k?' on':''}${C[k].adult?' adult':''}" data-c="${k}">${C[k].name}</button>`).join('')}</div>
    <div class="td-btns"><button class="btn big t" data-y="t">Truth</button><button class="btn big d" data-y="d">Dare</button></div><button class="btn ghost" data-y="r">Surprise me</button>`;
@@ -174,9 +183,11 @@ function render(el,gs,x){
   main=`<div class="panel"><h2>Most daring: ${nm(order[0])}</h2>${gs.drinks?`<p>Thirstiest: ${nm(N.map((n,i)=>i).sort((a,b)=>gs.sip[b]-gs.sip[a])[0])}</p>`:''}${x.endButtons}</div>`;
  }
  const board=`<table class="sc td-sc"><tr><th>Player</th><th>Points</th>${gs.drinks?'<th>Sips</th>':''}<th>Passes</th></tr>${N.map((n,i)=>`<tr${i===doer&&gs.phase!=='over'?' class="on"':''}><td>${x.esc(n)}</td><td>${gs.pt[i]}</td>${gs.drinks?`<td>${gs.sip[i]}</td>`:''}<td>${gs.skp[i]}</td></tr>`).join('')}</table>`;
- el.innerHTML=`<div class="td">${main}<p class="log">${x.log}</p>${board}${gs.drinks?'<p class="soft small">Drinking mode: 18+ and legal drinking age only. Water counts, and nobody has to drink.</p>':''}${x.isHost&&gs.phase!=='over'?`<div class="row">${!mine&&!x.local?`<button class="btn ghost" data-a="skipturn">Skip ${nm(doer)}'s turn</button>`:''}<button class="btn ghost" data-a="end">End the game</button></div>`:''}</div>`;
+ const oldB=el.querySelector('.bottle');
+ el.innerHTML=`<div class="td">${main}<p class="log">${x.log}</p>${board}${gs.drinks?'<p class="soft small">Drinking mode: 18+ and legal drinking age only. Water counts, and nobody has to drink.</p>':''}${x.isHost&&gs.phase!=='over'?`<div class="row">${!mine&&!x.local?`<button class="btn ghost" data-a="skipturn">Skip ${nm(doer)}'s turn</button>`:''}<button class="btn ghost" data-a="end">${endArm?'Tap again to end the game':'End the game'}</button></div>`:''}</div>`;
+ if(oldB&&Date.now()<spinUntil){const nb=el.querySelector('.bottle');if(nb)nb.replaceWith(oldB)}   /* keep a spinning bottle spinning */
  if(gs.spin&&gs.phase==='pick'&&gs.sp!==lastSp){
-  const target=gs.cur/gs.n*360,base=ang-((ang%360)+360)%360;let to=base+target+(lastSp<0?0:720);if(to<ang)to+=360;lastSp=gs.sp;
+  const target=gs.cur/gs.n*360,base=ang-((ang%360)+360)%360;let to=base+target+(lastSp<0?0:1080);if(lastSp>=0)spinUntil=Date.now()+2300;if(to<ang)to+=360;lastSp=gs.sp;
   const b=el.querySelector('.bottle');ang=to;if(b)requestAnimationFrame(()=>requestAnimationFrame(()=>{b.style.transform=`rotate(${to}deg)`}));
  }
  const tick=()=>{const t=el.querySelector('#tdT');const left=Math.ceil((timerEnd-Date.now())/1000);if(!t||left<0){clearInterval(timerI);if(t)t.textContent='Time!';return}t.textContent=left+' s'};
@@ -186,7 +197,8 @@ function render(el,gs,x){
   if(b.dataset.c!=null){pickCat=b.dataset.c;render(el,gs,x);return}
   if(b.dataset.y){x.send({t:'pick',y:b.dataset.y,c:pickCat||undefined});pickCat='';timerEnd=0;return}
   if(b.dataset.to!=null){x.send({t:'give',to:+b.dataset.to});return}
-  if(b.dataset.a){timerEnd=0;x.send({t:b.dataset.a})}};
+  if(b.dataset.a==='end'&&!endArm){endArm=1;render(el,gs,x);setTimeout(()=>{if(endArm){endArm=0;if(el.isConnected)render(el,gs,x)}},3000);return}
+  if(b.dataset.a){timerEnd=0;endArm=0;x.send({t:b.dataset.a})}};
 }
 const RULES=`<p>Take turns. On your turn choose <b>Truth</b> (answer honestly) or <b>Dare</b> (do the challenge), and pick a category or leave it on Any. Everyone sees the same card.</p>
 <ul><li>Answer or do it: +1 point. Pass: −1 point, or in drinking mode take the sips shown (1 to 4 depending on how hot the category is).</li>
@@ -200,6 +212,6 @@ const RULES=`<p>Take turns. On your turn choose <b>Truth</b> (answer honestly) o
   {k:'drinks',label:'Drinking mode (passing means sips, unlocks Party)',type:'bool',def:false},
   {k:'twists',label:'Twist cards (double or nothing, hot potato…)',type:'bool',def:true},
   {k:'spin',label:'Spin the bottle to pick who goes next',type:'bool',def:false}],
- presets:[['Soft',{cats:['ice','deep','social','wild']}],['Spicy 18+',{cats:['flirty','hot','wild']}],['Extreme 18+',{cats:['hot','xxx']}],['Party 18+',{cats:['party','flirty','hot','wild'],drinks:true,spin:true}]],
+ presets:[['Soft',{cats:['ice','deep','social','wild']},'Fun and deep questions for any group.'],['Spicy 18+',{cats:['flirty','hot','wild']},'Flirty and hot, for adults.'],['Extreme 18+',{cats:['hot','xxx']},'Explicit. Consenting adults only.'],['Party 18+',{cats:['party','flirty','hot','wild'],drinks:true,spin:true},'Drinking dares and spin the bottle.']],
  adultKeys:ADULT,setup,act,recover:()=>({}),turn,bot:()=>null,skipAway:{t:'skipturn'},render,rules:RULES,over:gs=>gs.phase==='over',_t:{C}};
 })();
